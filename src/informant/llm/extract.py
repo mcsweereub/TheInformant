@@ -3,7 +3,7 @@
 Strategy (INFORMANT_LLM_STRATEGY or --llm-strategy):
   single  everything in one call
   staged  notes per part, then a merge call (see staged.py)
-  auto    Claude: single (its context is huge, and fewer calls cost less).
+  auto    Claude (Claude Code or the API): single (its context is huge, and fewer calls cost less).
           Ollama: single when the text fits comfortably, otherwise staged.
 
 Pass an LlmCache to answer repeated, identical calls from disk.
@@ -17,10 +17,10 @@ import anthropic
 
 from ..errors import ConfigError
 from ..progress import ProgressFn
-from .backends import claude, ollama
+from .backends import claude, claude_code, ollama
 from .backends.base import CompleteFn, with_cache
 from .budget import OLLAMA_TOTAL_CHAR_LIMIT, TOTAL_CHAR_LIMIT
-from .models import DEFAULT_MODEL, choose_backend
+from .models import CLAUDE_BACKENDS, choose_backend, claude_model
 from .result import ExtractionResult
 from .single import extract_single
 from .staged import extract_staged, needs_staging
@@ -35,15 +35,17 @@ def choose_strategy(backend: str, pages: list, requested: str | None = None) -> 
         raise ConfigError(f"LLM strategy must be auto, single or staged, not {strategy!r}.")
     if strategy != "auto":
         return strategy
-    if backend == "claude":
+    if backend in CLAUDE_BACKENDS:
         return "single"
     return "staged" if needs_staging(pages, OLLAMA_SINGLE_LIMIT) else "single"
 
 
 def _model_id(backend: str) -> str:
     """Identifies the configured model for cache keys (before any call is made)."""
+    if backend == "claude_code":
+        return f"claude_code/{claude_model()}"
     if backend == "claude":
-        model = os.environ.get("INFORMANT_MODEL", DEFAULT_MODEL)
+        model = claude_model()
         effort = os.environ.get("INFORMANT_EFFORT", claude.DEFAULT_EFFORT)
         return f"claude/{model}/effort={effort}"
     return ollama.model_label()
@@ -54,11 +56,13 @@ def make_complete(client: anthropic.Anthropic | None = None,
     """The configured backend as a `complete(system, user, schema)` function, cached
     if a cache is given. Returns (complete, backend name). Use this for any LLM
     call, so every feature shares the same model choice and cache."""
-    backend = "claude" if client is not None or choose_backend() == "claude" else "ollama"
+    backend = "claude" if client is not None else choose_backend()
     complete: CompleteFn
     if backend == "claude":
         def complete(system, user, schema):
             return claude.complete(system, user, schema, client)
+    elif backend == "claude_code":
+        complete = claude_code.complete
     else:
         complete = ollama.complete
     if cache is not None:
@@ -76,6 +80,6 @@ def extract_with_llm(company_name: str, pages: list,
     chosen = choose_strategy(backend, pages, strategy)
 
     if chosen == "single":
-        limit = TOTAL_CHAR_LIMIT if backend == "claude" else OLLAMA_TOTAL_CHAR_LIMIT
+        limit = TOTAL_CHAR_LIMIT if backend in CLAUDE_BACKENDS else OLLAMA_TOTAL_CHAR_LIMIT
         return extract_single(company_name, pages, complete, limit)
     return extract_staged(company_name, pages, complete, progress)

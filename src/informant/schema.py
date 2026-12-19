@@ -18,7 +18,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, PrivateAttr
 
-SCHEMA_VERSION = "0.16.0"
+SCHEMA_VERSION = "0.17.0"
 
 SourceName = Literal[
     "companies_house",
@@ -741,6 +741,34 @@ class PropertyHoldings(Sourced):
     notes: list[str] = Field(default_factory=list)
 
 
+# --- generated insights (schema 0.17.0) -----------------------------------------------------
+
+InsightTopic = Literal["overview", "financials", "ownership", "relationships", "risk", "market",
+                       "public_records", "data_quality"]
+
+
+class Insight(BaseModel):
+    """One observation drawn from the rest of the profile (LLM, on request)."""
+
+    topic: InsightTopic = "overview"
+    title: str
+    detail: str
+    tone: Literal["positive", "neutral", "concern"] = "neutral"
+
+
+class Insights(BaseModel):
+    """Insights written on request from the saved profile (never during a lookup). Organisation
+    facts only: the prompt forbids naming individuals and answers that do are dropped."""
+
+    generated_at: datetime | None = None
+    model: str | None = None  # e.g. ollama/qwen3:4b
+    based_on: datetime | None = None  # generated_at of the profile they were written from
+    summary: str | None = None
+    items: list[Insight] = Field(default_factory=list)
+    questions: list[str] = Field(default_factory=list)  # what would be worth checking next
+    notes: list[str] = Field(default_factory=list)  # dropped answers, failures
+
+
 # --- top level ------------------------------------------------------------
 
 
@@ -776,6 +804,7 @@ class CompanyProfile(BaseModel):
     political_donations: PoliticalDonations = Field(default_factory=PoliticalDonations)
     domain: Domain = Field(default_factory=Domain)
     property: PropertyHoldings = Field(default_factory=PropertyHoldings)
+    insights: Insights = Field(default_factory=Insights)
 
     def to_json(self) -> str:
         return self.model_dump_json(indent=2)

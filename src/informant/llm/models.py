@@ -1,13 +1,16 @@
 """Which LLM backend and model to use, and the list offered by `informant model`.
 
-INFORMANT_LLM picks the backend: "claude", "ollama", or "auto" (the default:
-Claude if ANTHROPIC_API_KEY is set, otherwise Ollama). INFORMANT_MODEL and
-OLLAMA_MODEL pick the model for each backend.
+INFORMANT_LLM picks the backend: "claude_code" (your Claude plan through Claude Code),
+"claude" (the paid API), "ollama", or "auto" (the default: Claude Code if it's installed,
+else the API if ANTHROPIC_API_KEY is set, else Ollama). INFORMANT_MODEL and OLLAMA_MODEL
+pick the model for each backend; HUB_CLAUDE_MODEL (set by MyHub when it starts the module)
+takes the place of INFORMANT_MODEL.
 """
 
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 
 import httpx
@@ -27,22 +30,44 @@ CLAUDE_MODELS: list[tuple[str, str]] = [
 
 @dataclass
 class ModelOption:
-    backend: str  # claude / ollama
+    backend: str  # claude_code / claude / ollama
     model: str
     notes: str
 
 
+BACKENDS = ("claude_code", "claude", "ollama")
+CLAUDE_BACKENDS = ("claude_code", "claude")
+CLAUDE_CODE_NOTE = "your Claude plan via Claude Code, no API key"
+
+
+def claude_code_installed() -> bool:
+    from .backends.claude_code import find_cli
+
+    return find_cli() is not None
+
+
 def choose_backend() -> str:
-    choice = os.environ.get("INFORMANT_LLM", "auto").strip().lower()
-    if choice in ("claude", "ollama"):
+    choice = os.environ.get("INFORMANT_LLM", "auto").strip().lower().replace("-", "_")
+    if choice in BACKENDS:
         return choice
+    if claude_code_installed():
+        return "claude_code"
     return "claude" if os.environ.get("ANTHROPIC_API_KEY") else "ollama"
+
+
+def claude_model() -> str:
+    """The Claude model: the one MyHub gave this module (HUB_CLAUDE_MODEL, set when the hub starts it),
+    else INFORMANT_MODEL, else the default."""
+    hub = (os.environ.get("HUB_CLAUDE_MODEL") or "").strip()
+    if re.fullmatch(r"[A-Za-z0-9._:-]{1,100}", hub):
+        return hub
+    return os.environ.get("INFORMANT_MODEL", DEFAULT_MODEL)
 
 
 def current_model() -> tuple[str, str]:
     backend = choose_backend()
-    if backend == "claude":
-        return backend, os.environ.get("INFORMANT_MODEL", DEFAULT_MODEL)
+    if backend in CLAUDE_BACKENDS:
+        return backend, claude_model()
     return backend, os.environ.get("OLLAMA_MODEL", DEFAULT_OLLAMA_MODEL)
 
 
@@ -74,5 +99,10 @@ def list_ollama_models(http: httpx.Client | None = None) -> list[ModelOption] | 
 def model_options() -> tuple[list[ModelOption], bool]:
     """All selectable models, and whether Ollama was reachable."""
     local = list_ollama_models()
-    options = [ModelOption("claude", m, n) for m, n in CLAUDE_MODELS] + (local or [])
-    return options, local is not None
+    return claude_options() + (local or []), local is not None
+
+
+def claude_options() -> list[ModelOption]:
+    """Claude models through Claude Code (your plan) first, then through the paid API."""
+    return ([ModelOption("claude_code", m, CLAUDE_CODE_NOTE) for m, _ in CLAUDE_MODELS]
+            + [ModelOption("claude", m, f"API: {n}") for m, n in CLAUDE_MODELS])

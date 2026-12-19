@@ -267,11 +267,17 @@ OLLAMA_SHOW = "http://localhost:11434/api/show"
 def test_choose_backend(monkeypatch):
     monkeypatch.delenv("INFORMANT_LLM", raising=False)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr("informant.llm.backends.claude_code.find_cli", lambda: None)
     assert choose_backend() == "ollama"
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
     assert choose_backend() == "claude"
+    # Claude Code installed: auto prefers it (your plan) over the API key.
+    monkeypatch.setattr("informant.llm.backends.claude_code.find_cli", lambda: "claude")
+    assert choose_backend() == "claude_code"
     monkeypatch.setenv("INFORMANT_LLM", "ollama")
     assert choose_backend() == "ollama"
+    monkeypatch.setenv("INFORMANT_LLM", "claude-code")
+    assert choose_backend() == "claude_code"
 
 
 @respx.mock

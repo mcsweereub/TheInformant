@@ -18,7 +18,7 @@ from .cache import AccountsCache, LlmCache, PageCache, cache_enabled
 from .errors import ConfigError, InformantError, NotFoundError
 from .group import group_companies as group_companies  # re-exported: library API
 from .group import overseas_group_companies as overseas_group_companies
-from .llm import judge_headlines, make_complete
+from .llm import judge_headlines, make_complete, write_insights
 from .llm.accounts import extract_accounts
 from .llm.news import SENTIMENT_SCORES
 from .progress import ProgressFn, emit
@@ -34,6 +34,7 @@ from .public_records import (
 from .schema import (
     CompanyProfile,
     FinancialPeriod,
+    Insights,
     News,
     NewsItem,
     Shareholder,
@@ -362,6 +363,18 @@ def research_customers(profile: CompanyProfile, *, limit: int = 5,
     return out
 
 
+LEGAL_SUFFIXES = {"limited", "ltd", "ltd.", "plc", "p.l.c.", "llp", "lp", "cic", "uk", "(uk)", "company", "co", "co."}
+
+
+def registered_phrase(name: str | None) -> str:
+    """The registered name without its legal suffix, lower case: 'STADIUM SUPPORT SERVICES
+    LIMITED' -> 'stadium support services' (core_name also drops words like 'services')."""
+    words = (name or "").lower().split()
+    while words and words[-1] in LEGAL_SUFFIXES:
+        words.pop()
+    return " ".join(words)
+
+
 def research_web_mentions(profile: CompanyProfile, search: WebSearch, *,
                           progress: ProgressFn | None = None):
     """One search for what other sites say about the company. Fills profile.web_mentions
@@ -373,12 +386,21 @@ def research_web_mentions(profile: CompanyProfile, search: WebSearch, *,
     exclude = list(PEOPLE_AND_SOCIAL_DOMAINS) + ["wikipedia.org", "company-information.service.gov.uk"]
     if ident.website:
         exclude.append(site_host(ident.website))
-    query = " ".join(f'"{n}"' for n in names[:1]) + (" company" if names else "")
+    # The full registered name plus "UK": a brand word on its own ("stadium") finds unrelated
+    # companies abroad, and only UK companies matter here.
+    phrase = registered_phrase(ident.name)
+    query = f'"{phrase}" UK' if phrase else (f'"{names[0]}" UK' if names else "")
     results = search.search(query or ident.name, max_results=10, exclude_domains=exclude)
     section = WebMentions(query=query, sources=[Source(name="other", url="https://tavily.com")])
+    # A result must name the company properly: a multi-word name, the domain brand or the site
+    # itself. The distinctive first word alone (kept for news headlines) isn't enough here.
+    brand = site_host(ident.website).split(".")[0].replace("-", " ") if ident.website else None
+    strict = [n for n in names if len(n.split()) > 1 or n == brand] or names
+    host = site_host(ident.website) if ident.website else None
     for r in results:
         text = f"{r.title} {r.content}"
-        if not mentions(text, names) or any(d in r.url for d in PEOPLE_AND_SOCIAL_DOMAINS):
+        named = mentions(text, strict) or (host is not None and host in f"{text} {r.url}".lower())
+        if not named or any(d in r.url for d in PEOPLE_AND_SOCIAL_DOMAINS):
             continue
         section.items.append(WebMention(title=r.title, url=r.url, snippet=r.content[:600] or None))
     profile.web_mentions = section
@@ -539,3 +561,17 @@ def research_news(profile: CompanyProfile, *, days: int = DEFAULT_NEWS_DAYS, lim
     relevant = sum(1 for n in section.items if n.relevant is not False)
     emit(progress, "news", "done", f"{relevant} article(s)",
          articles=len(section.items), relevant=relevant, providers=found.providers)
+
+
+def generate_insights(profile: CompanyProfile, *, llm_cache: LlmCache | None = None,
+                      progress: ProgressFn | None = None) -> Insights:
+    """Insights on a saved profile, on request (one LLM call with the configured model).
+    Returns them without saving; `storage.save_insights` writes them into the profile file."""
+    emit(progress, "insights", "started", "Writing insights with the LLM")
+    complete, _ = make_complete(cache=llm_cache)
+    insights = write_insights(profile, complete)
+    if insights.summary or insights.items:
+        emit(progress, "insights", "done", f"{len(insights.items)} insight(s)", insights=len(insights.items))
+    else:
+        emit(progress, "insights", "failed", insights.notes[-1] if insights.notes else "no insights written")
+    return insights

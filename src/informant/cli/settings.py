@@ -14,6 +14,7 @@ from rich.table import Table
 
 from ..errors import ConfigError
 from ..llm import ModelOption, current_model, model_options
+from ..llm.models import claude_code_installed
 from ..schema import SCHEMA_VERSION, CompanyProfile
 from .common import (
     JSON_OPT,
@@ -30,7 +31,7 @@ def save_model_choice(option: ModelOption, env_file: Path | None = None) -> Path
     env_file = env_file or STATE.env_file
     env_file.parent.mkdir(parents=True, exist_ok=True)
     env_file.touch(exist_ok=True)
-    key = "INFORMANT_MODEL" if option.backend == "claude" else "OLLAMA_MODEL"
+    key = "OLLAMA_MODEL" if option.backend == "ollama" else "INFORMANT_MODEL"
     for k, v in (("INFORMANT_LLM", option.backend), (key, option.model)):
         set_key(str(env_file), k, v, quote_mode="never")
         os.environ[k] = v
@@ -44,7 +45,7 @@ def model_cmd(
     list_only: bool = typer.Option(False, "--list", "-l", help="Just show the list."),
     json_mode: bool = JSON_OPT,
 ) -> None:
-    """Choose which LLM extracts website data (Claude models or local Ollama models)."""
+    """Choose which LLM extracts website data (Claude via Claude Code or the API, or local Ollama models)."""
 
     def body() -> None:
         nonlocal choice
@@ -95,6 +96,8 @@ def model_cmd(
 
         env_file = save_model_choice(selected)
         warnings = []
+        if selected.backend == "claude_code" and not claude_code_installed():
+            warnings.append("Claude Code wasn't found; install it (or set CLAUDE_CLI) and sign in once.")
         if selected.backend == "claude" and not os.environ.get("ANTHROPIC_API_KEY"):
             warnings.append("ANTHROPIC_API_KEY is not set; add it before running a lookup.")
         if json_mode:

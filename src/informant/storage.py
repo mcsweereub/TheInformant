@@ -19,7 +19,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from .schema import SCHEMA_VERSION, CompanyProfile, utcnow
+from .schema import SCHEMA_VERSION, CompanyProfile, Insights, utcnow
 
 INDEX_NAME = "index.json"
 INDEX_VERSION = 1
@@ -315,3 +315,18 @@ def history_summary(folder: Path, company_number: str | None) -> dict[str, Any]:
         "previous_lookup_at": comparison.previous_at.isoformat() if comparison else None,
         "changes_since_previous": len(comparison.changes) if comparison else None,
     }
+
+
+def save_insights(folder: Path, company_number: str, insights: Insights) -> Path:
+    """Write `insights` into the saved profile file, changing nothing else in it.
+
+    The file is edited as raw JSON rather than re-saved through the model: profiles from
+    older schemas would otherwise lose any section the current model can't read."""
+    for entry in load_index(folder)["companies"]:
+        if entry.get("company_number") == company_number and entry.get("file"):
+            path = folder / entry["file"]
+            data = json.loads(path.read_text(encoding="utf-8"))
+            data["insights"] = insights.model_dump(mode="json")
+            write_atomic(path, json.dumps(data, indent=2, ensure_ascii=False))
+            return path
+    raise FileNotFoundError(f"no saved profile for {company_number} in {folder}")

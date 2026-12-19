@@ -10,7 +10,7 @@ import anthropic
 from pydantic import BaseModel
 
 from ..budget import TOTAL_CHAR_LIMIT
-from ..models import DEFAULT_MODEL
+from ..models import claude_model
 from ..result import ExtractionResult
 from ..single import extract_single
 from .base import Completion
@@ -21,7 +21,7 @@ DEFAULT_EFFORT = "low"  # extraction from supplied text is a simple task
 def complete(system: str, user: str, schema: type[BaseModel],
              client: anthropic.Anthropic | None = None) -> Completion:
     """One structured call: returns an instance of `schema`, or None with a reason."""
-    model = os.environ.get("INFORMANT_MODEL", DEFAULT_MODEL)
+    model = claude_model()
     effort = os.environ.get("INFORMANT_EFFORT", DEFAULT_EFFORT)
     started = time.monotonic()
     try:

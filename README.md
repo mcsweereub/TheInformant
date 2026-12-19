@@ -37,7 +37,15 @@ Ollama, then saves your pick to `.env`. You can also pass a choice directly:
 - **Ollama (free).** Runs a local model through [Ollama](https://ollama.com). Install a
   model with `ollama pull <name>`. Local models are slower (minutes per company on a CPU)
   and less accurate than Claude, but cost nothing.
-- **Claude (paid).** Needs `ANTHROPIC_API_KEY` in `.env`.
+- **Claude Code (your Claude plan).** Runs your own installed [Claude Code](https://claude.com/claude-code),
+  signed in with your Claude account: no API key. It runs headless with every tool switched off, so it only
+  reads the page text and answers. Set `CLAUDE_CLI` if `claude` isn't found. This is what `auto` picks when
+  Claude Code is installed.
+- **Claude API (paid).** Needs `ANTHROPIC_API_KEY` in `.env`.
+
+`INFORMANT_LLM` is `claude_code`, `claude` (API), `ollama` or `auto`. `INFORMANT_MODEL` picks the Claude
+model for both Claude routes; when MyHub starts the module, the model you gave it there (`HUB_CLAUDE_MODEL`)
+takes its place.
 
 Each profile records which model filled its LLM fields in `website.llm_model`.
 

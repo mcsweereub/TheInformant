@@ -83,8 +83,32 @@ def test_mentions_filter_people_social_and_unrelated(key):
     assert [m.url for m in profile.web_mentions.items] == ["https://trade.example/award"]
     body = json.loads(route.calls[0].request.content)
     assert "linkedin.com" in body["exclude_domains"] and "planlogic.com" in body["exclude_domains"]
-    assert body["query"] == '"planlogic" company'
+    assert body["query"] == '"planlogic software" UK'
     assert material.kind == "web_search" and "wins energy software award" in material.text
+
+
+@respx.mock
+def test_mentions_need_the_full_name_not_just_a_brand_word(key):
+    # A US company that shares the first word must not count as a mention.
+    route = respx.post(TAVILY_URL).respond(json=tavily([
+        ("Stadium - Crunchbase Company Profile", "https://crunchbase.example/stadium", "Stadium makes swag simple"),
+        ("Stadium Support Services wins venue contract", "https://trade.example/venue", "Rope access at the stadium"),
+        ("Facilities firm news", "https://news.example/a", "stadiumsupportservices.co.uk was mentioned"),
+    ]))
+    profile = CompanyProfile(query="x", identity=Identity(
+        name="STADIUM SUPPORT SERVICES LIMITED", website="https://stadiumsupportservices.co.uk"))
+    research_web_mentions(profile, WebSearch.from_env())
+
+    assert [m.url for m in profile.web_mentions.items] == ["https://trade.example/venue", "https://news.example/a"]
+    assert json.loads(route.calls[0].request.content)["query"] == '"stadium support services" UK'
+
+
+def test_registered_phrase_drops_legal_suffixes():
+    from informant.pipeline import registered_phrase
+
+    assert registered_phrase("STADIUM SUPPORT SERVICES LIMITED") == "stadium support services"
+    assert registered_phrase("GREGGS PLC") == "greggs"
+    assert registered_phrase("RBC HOLDINGS (UK) LTD") == "rbc holdings"
 
 
 @respx.mock
