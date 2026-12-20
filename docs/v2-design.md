@@ -39,9 +39,11 @@ and builds on top. Nothing in v2 is allowed to overwrite a verified fact with an
 3. **Full financial history** (default 10 years, or as far back as the filings go), with the
    material year-on-year changes **annotated with reasons**, cited from the accounts' own
    narrative, the news and other sources.
-4. A **"Claude research" mode**: Claude uses web search to find sources, and can browse to judge
-   them, alongside the existing lookup. Whatever it finds is fetched and stored by The Informant's
-   own polite crawler, so it can be cited and checked like any other source.
+4. A **"Claude research" mode**: Claude uses web search and browsing to find and read sources,
+   alongside the existing lookup. What Claude's browsing returns is stored and cited directly
+   (decision D4). Because Claude Code's WebFetch hands back a model's reading of a page, not the
+   page itself, those citations are labelled "checked against Claude's reading" rather than
+   "checked against the source" (decision D9).
 5. **Per-lookup options**, picked at lookup time: sources, method, depth, local or Claude, and a
    spending cap. Presets make the common choices one click.
 6. **Cost and usage shown per lookup**: an estimate before the run, and the actual figure
@@ -64,8 +66,8 @@ and builds on top. Nothing in v2 is allowed to overwrite a verified fact with an
             │                                                                                    │
   query ──► 1 Registry facts ──► 2 Gather sources ──► 3 Claude research (optional) ──► 4 Evidence store
             (Companies House,     (website, Wikipedia,   (Claude searches & browses;      (full raw text,
-             iXBRL, GLEIF, ...)    news, public records,  proposes URLs; Informant          content-hashed,
-             UNCHANGED             PDFs, article text)    fetches them)                    numbered S1..Sn)
+             iXBRL, GLEIF, ...)    news, public records,  its readings are stored          content-hashed,
+             UNCHANGED             PDFs, article text)    and cited directly)              numbered S1..Sn)
                                                                                                 │
             ┌───────────────────────────────────────────────────────────────────────────────────┘
             ▼
@@ -108,7 +110,10 @@ class EvidenceDoc(BaseModel):
     sha256: str             # names the text file; the same text is stored only once
     kind: Literal["registry_filing", "accounts_narrative", "annual_report", "website_page",
                   "wikipedia", "news_article", "news_headline", "web_page", "public_record",
-                  "claude_web_note"]
+                  "claude_web_reading", "claude_search_results"]
+    text_is: Literal["source_text", "claude_reading"] = "source_text"
+                            # "claude_reading" = what Claude Code's WebFetch returned: a model's
+                            # reading of the page, not the page itself (see 5.2)
     title: str | None
     url: str | None
     publisher: str | None
@@ -127,7 +132,13 @@ class EvidenceDoc(BaseModel):
 | A | Companies House filings and their iXBRL narrative, the company's own annual report, GLEIF, Contracts Finder, the Electoral Commission, HM Land Registry |
 | B | The company's own website and press releases, Wikipedia (for its cited facts), regulators' pages |
 | C | Established press (named publisher, dated article) |
-| D | Blogs, directories, aggregators, and anything Claude found that we couldn't fetch ourselves (`claude_web_note`) |
+| D | Blogs, directories, aggregators, search-result snippets (`claude_search_results`) |
+
+**Claude's readings are capped at grade C.** A `claude_web_reading` is graded by the page's domain
+as above, then lowered to C if it would be higher: a regulator page read through WebFetch is still
+a summary written by a model, so it can't carry the weight of the regulator's own text. Grade A
+sources therefore always come from The Informant's own gathering (registry, iXBRL, annual report
+PDFs).
 
 The analysis prompt receives the grades. The rule is that a figure or a serious claim (legal
 trouble, losses, closures) needs an A/B source or two independent C sources. Otherwise it is
@@ -219,6 +230,8 @@ class Citation(BaseModel):
     source: str           # evidence id, e.g. "S7"
     quote: str            # verbatim, at most 300 characters
     verified: bool = False   # set by code, never by the model
+    checked_against: Literal["source_text", "claude_reading"] | None = None
+                             # set by code: what the quote was matched in (see 5.7)
 
 class Claim(BaseModel):
     text: str
@@ -293,14 +306,16 @@ never diffs prose.
 ### 5.2 Step 3: Claude research mode
 
 The goal: let Claude find what our fixed crawler misses (the right website, trade-press coverage,
-regulator pages, interviews, funding announcements), while keeping v2's rule that only stored
-and checked text can be cited.
+regulator pages, interviews, funding announcements). Claude's own browsing is the source: The
+Informant does **not** fetch the pages again (decision D4). This is simpler, but it changes what
+a citation can prove, and the design says so openly rather than hiding it.
 
 **How it runs (Claude Code backend, the default):**
 
 ```
 claude -p --output-format stream-json --verbose
        --tools "WebSearch,WebFetch"         # only these two; no Bash, files or MCP
+       --disallowedTools "WebFetch(domain:linkedin.com)" ...   # the v1 blocked-site list
        --strict-mcp-config --no-session-persistence
        --max-turns 30 --max-budget-usd <share of the lookup budget>
        --model <analysis model> --json-schema <ResearchFindings>
@@ -310,31 +325,61 @@ claude -p --output-format stream-json --verbose
 The prompt includes: the verified fact sheet, a list of the sources we already have (URL and
 title only), and a **gap list** worked out by code (for example "no website found", "no source
 explains the 2022 fall in turnover", "no coverage older than 90 days", "funding history empty").
-Claude searches and browses, then answers with:
+It also tells Claude to ask WebFetch for **verbatim passages** ("quote the paragraphs about X word
+for word, with any dates and figures") rather than a summary, because WebFetch's reading is all we
+will keep.
+
+**What is stored.** The run's stream-json output contains every tool call and its result. The
+Informant reads it and stores:
+
+- each **WebFetch result** (the text Claude Code's fetcher returned for that URL and prompt) as a
+  `claude_web_reading` evidence document, `text_is="claude_reading"`, `found_by="claude_research"`,
+  with the URL, the prompt Claude gave WebFetch, and the time. Graded by domain, capped at C
+  (4.1).
+- each **WebSearch result list** (titles, URLs, snippets) as `claude_search_results`, grade D.
+  Useful to show where Claude looked; weak as support for a claim.
+
+Claude's final answer is small, because the evidence is captured from the stream, not retyped:
 
 ```python
 class ResearchFindings(BaseModel):
     website: str | None                      # if it found the official site
-    sources: list[FoundSource]               # url, title, why it matters, which gap it fills,
-                                             # and a note of what it says (<= 1,500 chars)
+    useful: list[UsefulSource]               # url, which gap it fills, one line on why
+    not_found: list[str]                     # gaps it tried and couldn't fill
 ```
 
-**Then The Informant fetches every proposed URL itself**, through its Crawler (robots.txt, 1 s
-politeness delay, network guard, size limits, browser fallback). The fetched text becomes an
-evidence document with `found_by="claude_research"`, graded by its domain. If a URL can't be
-fetched (blocked, paywalled), Claude's own note is kept as a `claude_web_note`: grade D,
-quote-checking not possible, so its claims are shown as "unverified".
+The readings then join the evidence pack like any other source, and the analysis cites them with
+the same `S7`-style ids.
 
-A website Claude proposes is accepted only on v1's evidence (the company number or postcode on the
-site, or its name in the title), as now.
+**What verification means for them** (decision D9). The verifier (5.7) checks a quote against the
+stored WebFetch reading. A match proves "Claude's reading of this page says this", not "the page
+says this": the reading was written by a model and could paraphrase or get a detail wrong. So:
 
-**Why not cite WebFetch's output directly:** Claude Code's WebFetch returns a model-processed
-reading of the page, not the raw text, so a quote from it can't be checked against the page. See
-decision D4.
+- the citation is marked `verified=True, checked_against="claude_reading"`;
+- the GUI shows it with a different chip ("via Claude's reading"), and the popover says plainly
+  that the quote was not checked against the page itself, with a link so Reuben can check by hand;
+- the grade cap (C) means a figure or serious claim backed only by readings needs two independent
+  readings, or is written as "reported by …";
+- figures never cross into the fact layer from a reading, exactly as for any other source.
 
-**The API backend** (`INFORMANT_LLM=claude`) does the same through the Messages API server tools
-(`web_search`, `web_fetch`), with `max_uses` limits. That costs $10 per 1,000 searches plus tokens
-(section 7). The same fetch-it-ourselves rule applies.
+**Robots.txt and politeness** are out of our hands for these pages: Claude Code's (or
+Anthropic's) fetcher decides what it may fetch. The Informant still controls *which* sites: the v1
+blocked list (social networks, people-finder sites) goes in as `--disallowedTools
+"WebFetch(domain:…)"` rules, and any reading whose URL hits the blocked list or the network
+guard's rules (private addresses) is dropped from the evidence and noted. The Informant's own
+Crawler is unchanged for everything it fetches itself.
+
+**The official website.** If Claude finds the website and the normal lookup didn't, the address is
+handed to the v1 website step, which accepts it only on v1's evidence (the company number or
+postcode on the site, or its name in the title) and then crawls it politely as now. That is the
+ordinary lookup reading the company's own site, not a re-fetch of research sources.
+
+**The API backend** (`INFORMANT_LLM=claude`) runs the same loop with the Messages API server tools
+(`web_search`, `web_fetch`), with `max_uses` limits and `blocked_domains` for the blocked list. It
+costs $10 per 1,000 searches plus tokens (section 7). Here the `web_fetch` result carries the
+page's own extracted text rather than a model's reading, so those documents are stored with
+`text_is="source_text"`, graded normally (no C cap) and verified like any other source. Stage 5
+confirms this against a recorded response before relying on it.
 
 **Local mode:** not available. A 4B model on a CPU can't run a multi-step search loop
 usefully. Tavily search (v1) stays as the local-friendly option.
@@ -417,10 +462,14 @@ always the right shape or is rejected.
 1. **Quotes**: each citation's quote must appear in the cited evidence text after normalising
    (case, whitespace, quote marks, dashes, hyphenation at line breaks). If it doesn't match
    exactly, it may match ≥ 90% by `difflib` against the best window of the same length, which
-   catches small OCR and PDF-extraction differences. A matched citation gets `verified=True`.
+   catches small OCR and PDF-extraction differences. A matched citation gets `verified=True` and
+   `checked_against` copied from the document's `text_is` (`source_text`, or `claude_reading` for
+   Claude Code WebFetch readings, see 5.2).
 2. **Claims**: a `fact` claim needs at least one verified citation, or it is dropped and listed in
    `dropped`. An `interpretation` with no verified citation is kept but shown as "unverified".
-   `claude_web_note` citations can never verify.
+   A claim whose only verified citations are `claude_reading` is kept and shown as "via Claude's
+   reading". `analysis.stats` counts the two kinds separately, so the verification rate never
+   blurs them.
 3. **Figures**: any number with three or more digits, any percentage and any money amount in a
    claim must appear in one of its cited quotes or in the fact sheet. This is v1's
    `_ungrounded_number`, extended to understand "£1.2m" = 1,200,000. If one doesn't, the claim is
@@ -583,7 +632,9 @@ The order becomes **Analysis → Financials → Facts (the v1 sections) → Sour
   timeline, metrics, quote), so any section Claude invents displays properly.
 - **Citations**: small numbered chips after each claim. Hovering or focusing one shows the quote,
   the source title, grade and date, and a link. An unverified claim has a dotted underline and the
-  label "unverified". A "low support" banner appears when fewer than 70% verify.
+  label "unverified". A claim supported only by Claude's web readings gets an outlined chip,
+  "via Claude's reading", and its popover says the quote was matched in Claude's reading of the
+  page, not the page itself. A "low support" banner appears when fewer than 70% verify.
 - **Financials**: one large chart per key metric (turnover, profit, net assets, cash, employees)
   over the full history, replacing the 4-year sparklines. Markers sit on years with a driver; a
   marker is filled for `stated` and hollow for `inferred`. Clicking a marker opens the explanation
@@ -661,7 +712,8 @@ no-turnover base). Gap years are reported with reasons. Cached documents aren't 
 
 Tests: **the verifier carries most of the weight**: exact quote, normalised quote (curly quotes,
 dashes, line-break hyphens), near match ≥ 90%, a quote from a different source (fails), an
-invented quote (fails), a `claude_web_note` (never verifies), a number missing from the quote
+invented quote (fails), a quote from a `claude_web_reading` (verifies with
+`checked_against="claude_reading"`, counted separately in the stats), a number missing from the quote
 (claim dropped), "£1.2m" vs 1,200,000 (passes), an officer's name (dropped), a figure contradicting
 the fact layer (dropped). Pack builder: grade order, whole-source omission at the budget, no
 mid-source cuts, the fact sheet first. The writer with a mocked completion returning a fixture
@@ -679,14 +731,23 @@ non-material year is ignored. A cached prefix is reused between the annotation a
 ### Stage 5: Claude research mode
 
 - Gap list builder. Claude Code research run (stream-json, `--tools "WebSearch,WebFetch"`,
-  `--max-turns`, `--max-budget-usd`). The API variant with server tools. Proposed URLs fetched by
-  the Crawler. `claude_web_note` fallback. Website acceptance via v1's evidence rule.
+  blocked-site `--disallowedTools` rules, `--max-turns`, `--max-budget-usd`). A stream reader
+  that captures each WebFetch and WebSearch result as evidence (`claude_web_reading`,
+  `claude_search_results`). Grade cap. The API variant with server tools, storing `web_fetch`
+  page text as `source_text`. Website hand-off to the v1 website step.
+- **First task of the stage**: record a real Claude Code research run and a real API run, and
+  confirm (a) the stream-json output includes WebFetch/WebSearch tool results in full, and (b) the
+  API `web_fetch` result holds the page's text. If (a) fails, readings can't be captured and the
+  research step falls back to Claude's final answer only, every claim from it shown as
+  "unverified"; note this in the design and tell Reuben.
 
-Tests: the subprocess arguments contain exactly those two tools, plus the strict MCP config and
-the sandbox cwd. Proposed URLs to private addresses, social networks or people-finder sites are
-refused. A blocked fetch → `claude_web_note`, grade D. A budget-exceeded or max-turns exit →
-partial findings kept with a note. A proposed website without the company number/postcode is
-rejected. API variant: `max_uses` set, search count fed into the ledger.
+Tests (on the recorded fixtures): the subprocess arguments contain exactly those two tools, the
+blocked-domain rules, the strict MCP config and the sandbox cwd. The stream reader turns each tool
+result into one evidence document with the right URL, `text_is` and grade (a regulator's page →
+C, not B). A reading whose URL is a private address or a blocked site is dropped with a note. A
+budget-exceeded or max-turns exit → the readings captured so far are kept, with a note. A website
+without the company number/postcode is rejected by the v1 step. API variant: `max_uses` and
+`blocked_domains` set, `web_fetch` text stored as `source_text`, search count fed into the ledger.
 
 ### Stage 6: GUI **[GUI]**
 
@@ -718,12 +779,13 @@ half after stage 0.
 | Risk | Likelihood / impact | Mitigation |
 |------|---------------------|------------|
 | **Claude states things the sources don't support** (hallucination, or a quote that's real but doesn't support the claim) | Medium / high | Code-checked verbatim quotes. Figures must appear in the quote. Facts can't be overwritten. Uncited facts dropped. Unverified interpretations labelled. A low-support banner. Remaining gap: a real quote used out of context isn't caught. A later option is a cheap Haiku "does this quote support this claim?" pass (stage 3 can measure if it's needed). |
-| **Prompt injection from web pages** ("ignore previous instructions…" in a page's text) | Medium / medium | The analysis calls have **no tools** (as v1). Research mode has only WebSearch/WebFetch: no files, shell or MCP, an empty sandbox cwd, and the prompt holds only public company data, so there's nothing private to leak. Output is schema-checked data, never executed. Fetched URLs pass the network guard. Sources are wrapped in `<source>` tags, and the system prompt says their content is material, not instructions. |
+| **Prompt injection from web pages** ("ignore previous instructions…" in a page's text) | Medium / medium | The analysis calls have **no tools** (as v1). Research mode has only WebSearch/WebFetch: no files, shell or MCP, an empty sandbox cwd, and the prompt holds only public company data, so there's nothing private to leak. Output is schema-checked data, never executed. Readings from blocked sites or private addresses are dropped. Sources are wrapped in `<source>` tags, and the system prompt says their content is material, not instructions. |
 | **Cost overrun** | Low–medium / medium | Estimate first. Per-lookup budget cap (default $1). `--max-budget-usd` on Claude Code. `max_uses` on the API search tool. Prompt caching. Re-analyse without re-gathering. Plan users: a deep run uses a noticeable share of the 5-hour window, so the estimate shows plan tokens too, and Night Shift jobs share that allowance. |
 | **Claude Code CLI changes** (flags, JSON output) | Medium / medium | v1 already parses defensively. Tests pin the exact arguments. The API backend is an alternative. One module (`backends/claude_code.py`) to fix. |
 | **Long runtimes** (deep: 10–25 min) | High / low | Progress events per step. Results cached per document. Re-analyse is separate from gathering. Presets make Quick the obvious fast option. |
 | **Older iXBRL taxonomies and scanned years** give gaps or misreads | High / medium | Fixtures per era. Missing years shown as gaps with reasons. OCR years marked with `method`, and never used to make an annotation "stated" unless the quote verifies. |
-| **Robots.txt / site terms** when fetching more pages and articles | Medium / medium | All fetching goes through the existing polite Crawler (robots, 1 s delay, bot-wall detection, size caps). Paywalls are not bypassed. Search engines' result pages are never scraped (as v1). |
+| **Robots.txt / site terms** when fetching more pages and articles | Medium / medium | Everything The Informant fetches itself goes through the existing polite Crawler (robots, 1 s delay, bot-wall detection, size caps). Paywalls are not bypassed. Search engines' result pages are never scraped (as v1). Claude research pages are fetched by Claude Code's (or Anthropic's) fetcher, whose robots.txt handling is outside our control; we limit *which* sites it may visit with the blocked-domain rules. |
+| **Claude's web readings misstate a page** (WebFetch returns a model's reading, so a "verified" quote can still differ from the page) | Medium / medium | Ask WebFetch for verbatim passages. Mark these citations `claude_reading` and show them differently. Cap their grade at C, so serious claims need two readings or are written as "reported by". Never let them change the fact layer. Link to the page for a manual check. The API backend avoids the issue (its `web_fetch` returns page text). If this proves a real problem, the fallback is the earlier design: The Informant re-fetches pages Claude found. |
 | **Storing full text of third-party pages** | Low / low | Personal, local use only. `evidence/` is git-ignored. `prune` command. Quotes in the profile are capped at 300 characters. |
 | **Naming individuals** — full raw text is full of names | High / medium | v1's people check runs on every claim. The prompt asks for roles. Drops are recorded. See Q1. |
 | **Bigger profiles slow the GUI** | Medium / low | The evidence text lives outside the profile. The analysis is perhaps 20–60 KB. The company list reads `index.json`, not profiles. |
@@ -739,11 +801,12 @@ half after stage 0.
 | D1 | Language for v2 | Stay in Python (per-lookup job, I/O-bound); no Rust rewrite |
 | D2 | Where the analysis and raw sources live | Analysis inside the profile JSON; full source text in a content-addressed `evidence/` store beside it |
 | D3 | How citations are checked | Verbatim quotes checked by code against stored text (no second LLM pass, for now) |
-| D4 | How Claude research reaches the web | Claude searches and browses; The Informant fetches every proposed URL itself; unfetchable pages are grade-D notes |
+| D4 | How Claude research reaches the web | **Revised by Reuben:** cite Claude's browsing directly. WebFetch/WebSearch results are captured from the run and stored as evidence; The Informant does not re-fetch them |
 | D5 | How dynamic sections are structured | Claude picks sections; each built from 6 fixed block types; 2–3 required sections |
 | D6 | Default analysis model and backend | Claude Code (your plan), Sonnet 5.5 for analysis; Opus one click away; local models keep extraction only |
 | D7 | How lookup options are expressed | One `LookupOptions` object with presets (Quick/Standard/Deep/Offline) plus per-toggle overrides |
 | D8 | How far back the financial history goes and how reasons are found | All iXBRL filings up to 10 years by default (older scans at Deep); code detects material changes; Claude explains only those, from cited narrative |
+| D9 | How citations to Claude's web readings are checked and trusted | Quotes checked against the stored WebFetch reading, labelled "via Claude's reading", grade capped at C; API `web_fetch` page text verified normally |
 
 ## 12. Open questions for Reuben
 
