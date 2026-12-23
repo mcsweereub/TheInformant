@@ -1,10 +1,10 @@
 # The Informant v2: design
 
-Status: proposal, 2026-12-19; revised 2026-12-20 after Reuben's review of D4 and D6. No code has
+Status: proposal, 2026-12-19; revised 2026-12-20 after the user's review of D4 and D6. No code has
 changed yet. The build plan in section 9 runs in stages, and each stage ships and is tested on its
 own.
 
-**Routes in one line (D6, revised):** Claude Code, on Reuben's plan, does every LLM step by default
+**Routes in one line (D6, revised):** Claude Code, on the user's plan, does every LLM step by default
 (extraction, financial annotations, analysis, research) with the best model. Local Ollama models are
 the free fallback for when the plan's usage runs out, or by choice. The paid Claude API is not part
 of v2: it isn't removed from v1, but nothing new is built for it.
@@ -189,7 +189,7 @@ class ModelChoice(BaseModel):
 ```
 
 **Engines.** `claude_code` = every step on Claude Code with the default models in 7.2.
-`local` = every step on Ollama (free; research is replaced by Tavily, see 5.2). `mixed` = Reuben
+`local` = every step on Ollama (free; research is replaced by Tavily, see 5.2). `mixed` = the user
 sets each step himself. The engine is separate from the preset, so "Deep, local only" and "Quick,
 Claude Code" are both one click each.
 
@@ -405,7 +405,7 @@ says this": the reading was written by a model and could paraphrase or get a det
 
 - the citation is marked `verified=True, checked_against="claude_reading"`;
 - the GUI shows it with a different chip ("via Claude's reading"), and the popover says plainly
-  that the quote was not checked against the page itself, with a link so Reuben can check by hand;
+  that the quote was not checked against the page itself, with a link so the user can check by hand;
 - the grade cap (C) means a figure or serious claim backed only by readings needs two independent
   readings, or is written as "reported by …";
 - figures never cross into the fact layer from a reading, exactly as for any other source.
@@ -423,7 +423,7 @@ postcode on the site, or its name in the title) and then crawls it politely as n
 ordinary lookup reading the company's own site, not a re-fetch of research sources.
 
 **No API variant.** An earlier draft also ran this loop on the paid Messages API (whose
-`web_fetch` returns page text rather than a model's reading). Reuben doesn't use the paid API, so
+`web_fetch` returns page text rather than a model's reading). The user doesn't use the paid API, so
 it isn't built. If Claude's readings prove unreliable, the fix is the re-fetch fallback in the
 risks table, not the API.
 
@@ -589,14 +589,14 @@ labels a draft "Local draft · Upgrade with Claude", and the step is added to `p
 
 `fallback="defer"` skips the LLM steps instead (facts and evidence are still gathered and saved)
 and lists them in `pending_claude`. `fallback="stop"` ends the lookup with a message, for when
-Reuben would rather wait for the reset (the message gives `resetsAt`).
+the user would rather wait for the reset (the message gives `resetsAt`).
 
 **Upgrading later.** Because the evidence is on disk, upgrading is a Re-analyse (5.9): nothing is
 fetched again. The GUI shows "N analyses waiting for Claude" and an "Upgrade all" button. Nothing
-runs on its own; Reuben starts it (or queues it as a Night Shift job), so plan usage is never spent
-without him choosing to.
+runs on its own; the user starts it (or queues it as a Night Shift job), so plan usage is never spent
+without them choosing to.
 
-**Which local model.** The local fallback runs on whichever laptop Reuben is using. Stage 3b
+**Which local model.** The local fallback runs on whichever laptop the user is using. Stage 3b
 benchmarks the candidates already in the local-models notes (an MoE model such as `gemma4:26b` on
 the 32 GB i7 laptop; `qwen3:4b` on the 16 GB one) for the draft and annotation prompts, scoring
 verification rate and minutes per company, and sets the default per machine (`OLLAMA_MODEL`
@@ -657,7 +657,7 @@ the options object.
 
 ## 7. Usage per lookup and model choice
 
-v2 runs Claude through Claude Code on Reuben's plan, so a lookup costs **plan usage, not money**.
+v2 runs Claude through Claude Code on the user's plan, so a lookup costs **plan usage, not money**.
 The paid API is not used (D6). Plan usage is limited by a 5-hour window and a weekly limit, which
 Night Shift jobs share.
 
@@ -689,7 +689,7 @@ move to a cheaper model only if that loses no quality (D11):
 **The no-quality-loss test**: run both models on the same five reference companies' evidence.
 The cheaper model passes only if, on every company, (a) its verified-item count is at least 95% of
 Opus's, (b) its verification rate is no more than 2 points lower, (c) a field-by-field diff shows
-nothing important missing (products, funding, history, website), and (d) Reuben, reading the two
+nothing important missing (products, funding, history, website), and (d) the user, reading the two
 side by side without labels, doesn't prefer Opus. If it fails any of these, the step stays on Opus.
 The test is a script (`scripts/compare_models.py`) so it can be rerun when new models come out.
 
@@ -920,7 +920,7 @@ the local model is dropped.
 - **First task of the stage**: record a real Claude Code research run and confirm the stream-json
   output includes WebFetch/WebSearch tool results in full. If it doesn't, readings can't be
   captured and the research step falls back to Claude's final answer only, every claim from it
-  shown as "unverified"; note this in the design and tell Reuben.
+  shown as "unverified"; note this in the design and tell the user.
 
 Tests (on the recorded fixtures): the subprocess arguments contain exactly those two tools, the
 blocked-domain rules, the strict MCP config and the sandbox cwd. The stream reader turns each tool
@@ -986,22 +986,22 @@ half after stage 0.
 | D1 | Language for v2 | Stay in Python (per-lookup job, I/O-bound); no Rust rewrite |
 | D2 | Where the analysis and raw sources live | Analysis inside the profile JSON; full source text in a content-addressed `evidence/` store beside it |
 | D3 | How citations are checked | Verbatim quotes checked by code against stored text (no second LLM pass, for now) |
-| D4 | How Claude research reaches the web | **Revised by Reuben:** cite Claude's browsing directly. WebFetch/WebSearch results are captured from the run and stored as evidence; The Informant does not re-fetch them |
+| D4 | How Claude research reaches the web | **Revised by the user:** cite Claude's browsing directly. WebFetch/WebSearch results are captured from the run and stored as evidence; The Informant does not re-fetch them |
 | D5 | How dynamic sections are structured | Claude picks sections; each built from 6 fixed block types; 2–3 required sections |
-| D6 | Default model and route | **Revised by Reuben:** a Claude Code engine does every LLM step, extraction included, on full text with Opus 5.5; local models are the free fallback and a "Local only" engine; the paid API gets no v2 work |
+| D6 | Default model and route | **Revised by the user:** a Claude Code engine does every LLM step, extraction included, on full text with Opus 5.5; local models are the free fallback and a "Local only" engine; the paid API gets no v2 work |
 | D7 | How lookup options are expressed | One `LookupOptions` object: presets (Quick/Standard/Deep) for gathering, engines (Claude Code/Local only/Mixed) for the LLM work, plus per-toggle overrides |
 | D8 | How far back the financial history goes and how reasons are found | All iXBRL filings up to 10 years by default (older scans at Deep); code detects material changes; Claude explains only those, from cited narrative |
 | D9 | How citations to Claude's web readings are checked and trusted | Quotes checked against the stored WebFetch reading, labelled "via Claude's reading", grade capped at C (the API variant was dropped with D6) |
 | D10 | What happens when Claude Code can't run (usage out, not installed, signed out) | Per-step fallback to local models by default (local draft analysis, labelled, verified, queued for "Upgrade with Claude"); "defer" and "stop" available per lookup; nothing upgrades automatically |
 | D11 | When a step may use a cheaper model than Opus | Only after a measured no-quality-loss test on five reference companies; analysis and annotations always Opus; extraction and the research loop are the candidates |
 
-## 12. Open questions for Reuben
+## 12. Open questions for the user
 
 - **Q1 People.** The v1 rule keeps individuals out (roles only). For interview prep, knowing
   who the CEO is and what they have said publicly is useful. Should the analysis be allowed to
   name the *current* CEO/chair as published by the company itself? The design keeps the v1 rule
   until you say otherwise.
-- **Q2 Usage ceiling.** *(Replaces the old spend question, which Reuben answered: Claude Code
+- **Q2 Usage ceiling.** *(Replaces the old spend question, which the user answered: Claude Code
   only, no paid API.)* Is 95% of the 5-hour window the right point to switch to local models, or
   should lookups also leave a margin of the weekly limit for Night Shift (for example, fall back
   above 90% of the week)?
