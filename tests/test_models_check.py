@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from types import SimpleNamespace
 
+import anthropic
 import pytest
 from pydantic import BaseModel
 
@@ -84,7 +86,6 @@ def test_the_default_is_opus_5_6_through_claude_code(monkeypatch):
 
 @pytest.mark.parametrize("key", ["", "sk-rejected"])
 def test_a_missing_or_rejected_key_falls_back_to_claude_code(monkeypatch, key):
-    import anthropic
     import httpx
 
     monkeypatch.setenv("INFORMANT_LLM", "claude")
@@ -96,7 +97,7 @@ def test_a_missing_or_rejected_key_falls_back_to_claude_code(monkeypatch, key):
         request = httpx.Request("POST", "https://api.anthropic.com")
         raise anthropic.AuthenticationError("no", response=httpx.Response(401, request=request), body=None)
 
-    monkeypatch.setattr(claude.anthropic, "Anthropic", lambda **kw: SimpleNamespace(
+    monkeypatch.setattr(anthropic, "Anthropic", lambda **kw: SimpleNamespace(
         beta=SimpleNamespace(messages=SimpleNamespace(parse=refuse))))
     monkeypatch.setattr(claude_code, "find_cli", lambda: "claude")
     monkeypatch.setattr(claude_code, "complete", lambda s, u, schema: Completion(Answer(summary="ok"), "claude-code/x"))
@@ -117,3 +118,9 @@ def test_claude_code_never_falls_back_to_the_paid_api(monkeypatch):
     monkeypatch.setattr(claude_code, "find_cli", lambda: None)
     monkeypatch.setattr(claude, "complete", lambda *a, **k: pytest.fail("used the paid API"))
     assert make_complete()[0]("s", "u", Answer).data is None
+
+
+def test_claude_library_loads_only_when_used():
+    """It takes about 60 MB, and the module's server imports informant.llm every time it starts."""
+    code = "import sys, informant.llm, informant.pipeline; sys.exit('anthropic' in sys.modules)"
+    assert subprocess.run([sys.executable, "-c", code]).returncode == 0

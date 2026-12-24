@@ -12,8 +12,7 @@ Pass an LlmCache to answer repeated, identical calls from disk.
 from __future__ import annotations
 
 import os
-
-import anthropic
+from typing import TYPE_CHECKING
 
 from ..errors import ConfigError
 from ..progress import ProgressFn
@@ -24,6 +23,9 @@ from .models import CLAUDE_BACKENDS, choose_backend, claude_model
 from .result import ExtractionResult
 from .single import extract_single
 from .staged import extract_staged, needs_staging
+
+if TYPE_CHECKING:
+    import anthropic
 
 STRATEGIES = ("auto", "single", "staged")
 OLLAMA_SINGLE_LIMIT = 12_000  # above this (after removing repeats), auto goes staged

@@ -227,7 +227,7 @@ def test_research_website_end_to_end(monkeypatch):
     server, client = _fake_server()
     monkeypatch.setenv("INFORMANT_LLM", "claude")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
-    monkeypatch.setattr("informant.llm.backends.claude.anthropic.Anthropic", lambda: client)
+    monkeypatch.setattr("anthropic.Anthropic", lambda: client)
     profile = CompanyProfile(
         query="01234567",
         identity=Identity(name="ACME WIDGETS LIMITED", company_number="01234567"),

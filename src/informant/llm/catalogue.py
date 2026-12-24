@@ -20,12 +20,14 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-
-import anthropic
+from typing import TYPE_CHECKING
 
 from ..schema import utcnow
 from ..storage import write_atomic
 from .backends import claude_code
+
+if TYPE_CHECKING:
+    import anthropic
 
 FAMILIES = ("opus", "sonnet", "haiku", "fable")
 FILE_NAME = "models.json"

@@ -5,8 +5,8 @@ from __future__ import annotations
 
 import os
 import time
+from typing import TYPE_CHECKING
 
-import anthropic
 from pydantic import BaseModel
 
 from ..budget import TOTAL_CHAR_LIMIT
@@ -14,6 +14,10 @@ from ..models import claude_model
 from ..result import ExtractionResult
 from ..single import extract_single
 from .base import KEY_PROBLEM, Completion
+
+# The anthropic library takes about 60 MB, so it's imported by the calls that use it, not on start.
+if TYPE_CHECKING:
+    import anthropic
 
 DEFAULT_EFFORT = "low"  # extraction from supplied text is a simple task
 
@@ -41,6 +45,8 @@ def list_models(client: anthropic.Anthropic | None = None) -> tuple[str, list[st
     a key is tested without spending anything."""
     if client is None and key_state() == "missing":
         return "missing", []
+    import anthropic
+
     try:
         client = client or anthropic.Anthropic(timeout=20, max_retries=1)
         names = [m.id for m in client.models.list(limit=100).data]
@@ -63,6 +69,8 @@ def complete(system: str, user: str, schema: type[BaseModel],
         what = "is not set" if key_state() == "missing" else "was rejected"
         return Completion(None, model, [f"ANTHROPIC_API_KEY {what}; LLM extraction skipped"],
                           problem=KEY_PROBLEM)
+    import anthropic
+
     started = time.monotonic()
     try:
         client = client or anthropic.Anthropic()
