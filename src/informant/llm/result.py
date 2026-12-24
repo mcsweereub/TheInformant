@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from itertools import pairwise
 
 from ..sources.website.extract import core_name  # imports only parsing helpers: no cycle
+from .evidence import check_evidence
 from .prompts import (
     MERGE_SYSTEM_PROMPT,
     SECTORS,
@@ -229,6 +230,7 @@ def ground(data: WebsiteExtraction, source_text: str, notes: list[str],
     data.offices = merge_duplicate_offices(kept_offices)
     ground_history_and_funding(data, g, notes)
     ground_customers(data, g, notes, company_name)
+    data.findings, data.measures = check_evidence(data.findings, data.measures, source_text, notes)
     return data
 
 

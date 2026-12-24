@@ -15,16 +15,16 @@ from dataclasses import dataclass
 
 import httpx
 
-DEFAULT_MODEL = "claude-opus-5-5"
+DEFAULT_MODEL = "claude-opus-5-6"
 DEFAULT_OLLAMA_MODEL = "qwen3:4b"  # gemma4:12b timed out (>15 min) on a CPU-only laptop
 DEFAULT_OLLAMA_HOST = "http://localhost:11434"
 
-# Claude models offered by `informant model`, with rough cost per company
-# (~20k input + ~1.5k output tokens).
+# Claude models always offered; `informant model --check` (or "Check for new models" in the
+# GUI) adds whatever else your plan has by then (see catalogue.py).
 CLAUDE_MODELS: list[tuple[str, str]] = [
-    ("claude-opus-5-5", "most capable, about 9p per company"),
-    ("claude-sonnet-5-5", "balanced, about 4p per company"),
-    ("claude-haiku-5-5", "cheapest Claude, about 0.3p per company"),
+    ("claude-opus-5-6", "most capable"),
+    ("claude-sonnet-5-6", "balanced, faster"),
+    ("claude-haiku-5-5", "quickest and lightest"),
 ]
 
 
@@ -104,5 +104,23 @@ def model_options() -> tuple[list[ModelOption], bool]:
 
 def claude_options() -> list[ModelOption]:
     """Claude models through Claude Code (your plan) first, then through the paid API."""
-    return ([ModelOption("claude_code", m, CLAUDE_CODE_NOTE) for m, _ in CLAUDE_MODELS]
-            + [ModelOption("claude", m, f"API: {n}") for m, n in CLAUDE_MODELS])
+    from .catalogue import load_check
+
+    check = load_check()
+    notes = dict(CLAUDE_MODELS)
+
+    def options(backend: str, found: list[str], route: str) -> list[ModelOption]:
+        names = _by_family(list(dict.fromkeys(list(notes) + found)))
+        return [ModelOption(backend, m, f"{notes[m]}; {route}" if m in notes else route) for m in names]
+
+    return (options("claude_code", check.claude_code if check else [], CLAUDE_CODE_NOTE)
+            + options("claude", check.api if check else [], "paid, needs a working API key"))
+
+
+def _by_family(names: list[str]) -> list[str]:
+    """Opus, Sonnet, Haiku, then anything else; newest first within each."""
+    def key(name: str) -> tuple:
+        family = next((i for i, f in enumerate(("opus", "sonnet", "haiku")) if f in name), 9)
+        return family, tuple(-int(n) for n in re.findall(r"\d+", name))
+
+    return sorted(names, key=key)

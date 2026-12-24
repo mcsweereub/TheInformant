@@ -5,40 +5,56 @@ answers with a short summary, a handful of insights tied to a topic, and questio
 checking next. Answers are checked before they are kept:
 - organisation facts only: an insight or question naming an individual (an officer or a
   person with significant control) is dropped;
-- figures must come from the brief: a number of three or more digits that isn't in it is
-  treated as made up, and that insight is dropped.
+- figures must come from the brief, or be worked out from it in a calculation the model shows
+  and code repeats: any other number of three or more digits is treated as made up, and that
+  insight is dropped.
 """
 
 from __future__ import annotations
 
+import ast
+import operator
 import re
-from typing import Annotated, Any
+from typing import Annotated, Any, get_args
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, Field
 
 from ..schema import CompanyProfile, Insight, Insights, InsightTopic, utcnow
 from .backends.base import CompleteFn
+from .evidence import at_most
 
-MAX_INSIGHTS = 8
+MAX_INSIGHTS = 10
 MAX_QUESTIONS = 5
-MAX_LIST = 8  # items per list in the brief
+MAX_CALCULATIONS = 20
+MAX_LIST = 20  # items per list in the brief
 
 INSIGHTS_SYSTEM_PROMPT = """You are an analyst writing insights for a personal research database about UK companies. You reply with JSON only.
 
 You are given a brief of facts about one company, gathered from public records and its website. Write:
 summary: two or three plain sentences on what the company is and the most important things the facts show.
-insights: up to 8 observations a reader would not get from skimming the facts: trends in the accounts, how ownership and group links fit together, risks, concentration, public-sector or political exposure, what the property, hiring or contracts suggest, and gaps or doubts in the data. Each has a topic (overview, financials, ownership, relationships, risk, market, public_records or data_quality), a short title, a detail of one to three sentences, and a tone (positive, neutral or concern).
+insights: up to 10 observations a reader would not get from skimming the facts: trends in the accounts, how ownership and group links fit together, risks, concentration, public-sector or political exposure, what the property, hiring or contracts suggest, and gaps or doubts in the data. Look hardest at what is particular to this company: its own findings and measures, in its own words, set against the accounts and the public records (for example a claim of growth beside falling turnover, or its own measure of size per employee). Each has a topic (overview, financials, ownership, relationships, risk, market, public_records, distinctive for what sets this company apart, or data_quality), a short title, a detail of one to three sentences, and a tone (positive, neutral or concern).
 questions: up to 5 specific things worth checking next.
+calculations: every figure you worked out yourself (a difference, total, ratio or percentage) and used above, one per line as plain arithmetic using figures from the brief in full, for example "28,026 + 3,889 + 853 = 32,768" or "(2,148,700,000 - 2,014,400,000) / 2,014,400,000 * 100 = 6.7". Each is checked, and an insight with a figure that isn't in the brief or shown here is thrown away.
 
 Rules:
 - Use only the facts in the brief. If something is not in the brief, do not state it. Say when data is missing rather than guessing.
-- Quote figures exactly as they appear in the brief.
+- Quote figures exactly as they appear in the brief, or as worked out in calculations.
+- "What the user says" is first-hand knowledge: prefer it when a source disagrees, and say that they disagree.
+- The company's own claims are claims: write "it says" unless a public record confirms them.
 - Never name an individual person (no directors, officers, shareholders or politicians by name). Refer to roles instead ("a director", "the majority shareholder").
 - Be concrete and brief. No generic advice."""
 
 
+def _known_topic(value: Any) -> Any:
+    """A topic the model made up is still an insight: file it under "distinctive"."""
+    if isinstance(value, str):
+        v = value.strip().lower().replace(" ", "_")
+        return v if v in get_args(InsightTopic) else "distinctive"
+    return value
+
+
 class DraftInsight(BaseModel):
-    topic: InsightTopic
+    topic: Annotated[InsightTopic, BeforeValidator(_known_topic)]
     title: str
     detail: str
     tone: str = "neutral"
@@ -46,8 +62,9 @@ class DraftInsight(BaseModel):
 
 class InsightsDraft(BaseModel):
     summary: str
-    insights: Annotated[list[DraftInsight], Field(max_length=MAX_INSIGHTS)]
-    questions: Annotated[list[str], Field(max_length=MAX_QUESTIONS)] = []
+    insights: Annotated[list[DraftInsight], at_most(MAX_INSIGHTS), Field(max_length=MAX_INSIGHTS)]
+    calculations: Annotated[list[str], at_most(MAX_CALCULATIONS), Field(max_length=MAX_CALCULATIONS)] = []
+    questions: Annotated[list[str], at_most(MAX_QUESTIONS), Field(max_length=MAX_QUESTIONS)] = []
 
 
 # --- the brief ------------------------------------------------------------------------------
@@ -81,6 +98,17 @@ def build_brief(p: CompanyProfile) -> str:
         _line("Key facts", [k.text for k in p.key_facts]),
         _line("Milestones", [f"{m.year} {m.event}" for m in p.history]),
     ]
+    if p.findings or p.measures:
+        out.append("== In its own words")
+        out += [f"- {f.topic}: {f.text}" + (f" ({f.why_it_matters})" if f.why_it_matters else "")
+                for f in p.findings]
+        out += [f"- its measure \"{m.name}\": {m.value}" + (f" ({m.period})" if m.period else "")
+                for m in p.measures]
+    if p.answers:
+        out.append("== What the user says")
+        out += [f"- {a.question} {a.answer}" for a in p.answers]
+    if p.open_questions:
+        out.append(_line("Unclear in its sources", [q.question for q in p.open_questions]))
     if fin.periods:
         out.append("== Accounts (newest first)")
         for per in fin.periods[:5]:
@@ -135,7 +163,7 @@ def _is_person_recipient(p: CompanyProfile, recipient: str) -> bool:
 
 # --- checks -----------------------------------------------------------------------------------
 
-def _individual_names(p: CompanyProfile) -> list[tuple[str, str]]:
+def individual_names(p: CompanyProfile) -> list[tuple[str, str]]:
     """(forename, surname) of every individual in the profile, lower case."""
     names: list[tuple[str, str]] = []
     people = [o.name for o in p.people.officers]
@@ -156,13 +184,44 @@ def _individual_names(p: CompanyProfile) -> list[tuple[str, str]]:
     return names
 
 
-def _names_individual(text: str, names: list[tuple[str, str]]) -> bool:
+def names_individual(text: str, names: list[tuple[str, str]]) -> bool:
     words = set(re.findall(r"[a-z]+", text.lower()))
     return any(f in words and s in words for f, s in names)
 
 
+_OPERATORS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv}
+
+
+def _worked_out(calculation: str, brief_figures: set[float]) -> str | None:
+    """The digits of a calculation's result, if its figures are all from the brief (or 100, for
+    a percentage) and the arithmetic is right to within rounding. Otherwise None."""
+    left, _, right = calculation.replace("×", "*").replace("÷", "/").replace("−", "-").partition("=")
+    left, right = (re.sub(r"[£$€%,]|GBP", "", side).strip() for side in (left, right))
+    result = re.match(r"-?\d+(?:\.\d+)?", right)
+    if not result or len(left) > 200 or "**" in left or not re.fullmatch(r"[\d\s.()+*/-]+", left):
+        return None
+
+    def value(node: ast.AST) -> float:
+        if isinstance(node, ast.BinOp) and type(node.op) in _OPERATORS:
+            return _OPERATORS[type(node.op)](value(node.left), value(node.right))
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+            return -value(node.operand)
+        if isinstance(node, ast.Constant) and (node.value in brief_figures or node.value == 100):
+            return float(node.value)
+        raise ValueError
+
+    try:
+        got = value(ast.parse(left, mode="eval").body)
+    except (ValueError, SyntaxError, ZeroDivisionError, OverflowError, RecursionError):
+        return None
+    stated = float(result.group(0))
+    if abs(abs(got) - abs(stated)) > max(0.06, abs(got) * 0.005):
+        return None
+    return result.group(0).lstrip("-").split(".")[0]
+
+
 def _ungrounded_number(text: str, brief_digits: set[str]) -> str | None:
-    for raw in re.findall(r"\d[\d,]{2,}", text):
+    for raw in re.findall(r"\d[\d,]*\d", text):
         digits = raw.replace(",", "")
         if len(digits) >= 3 and digits not in brief_digits:
             return raw
@@ -180,11 +239,12 @@ def write_insights(profile: CompanyProfile, complete: CompleteFn) -> Insights:
     if c.data is None:
         result.notes.append(f"insights not written: {c.notes[-1] if c.notes else 'no result'}")
         return result
-    names = _individual_names(profile)
+    result.notes += c.notes  # e.g. answered by another route than the one chosen
+    names = individual_names(profile)
     brief_digits = {d.replace(",", "") for d in re.findall(r"\d[\d,]*", brief)}
 
     def keep(text: str, what: str) -> bool:
-        if _names_individual(text, names):
+        if names_individual(text, names):
             result.notes.append(f"dropped {what} naming an individual")
             return False
         if (n := _ungrounded_number(text, brief_digits)) is not None:
@@ -193,6 +253,8 @@ def write_insights(profile: CompanyProfile, complete: CompleteFn) -> Insights:
         return True
 
     draft: InsightsDraft = c.data
+    figures = {float(d.replace(",", "")) for d in re.findall(r"\d[\d,]*(?:\.\d+)?", brief)}
+    brief_digits |= {d for d in (_worked_out(x, figures) for x in draft.calculations) if d}
     if keep(draft.summary, "the summary"):
         result.summary = draft.summary.strip()
     for d in draft.insights:

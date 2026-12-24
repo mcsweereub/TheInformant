@@ -7,7 +7,7 @@ from informant import cli
 from informant.llm import ModelOption
 
 OPTIONS = [
-    ModelOption("claude", "claude-opus-5-5", "most capable"),
+    ModelOption("claude", "claude-opus-5-6", "most capable"),
     ModelOption("claude", "claude-haiku-5-5", "cheapest"),
     ModelOption("ollama", "gemma4:12b", "free, local"),
 ]

@@ -19,7 +19,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from pydantic import BaseModel, ValidationError
@@ -83,7 +83,7 @@ def report_hub_usage(data: dict, model: str) -> None:
             return 0
 
     cost = data.get("total_cost_usd")
-    line = {"at": datetime.now(timezone.utc).isoformat(), "model": model, "feature": "research",
+    line = {"at": datetime.now(UTC).isoformat(), "model": model, "feature": "research",
             "input_tokens": n("input_tokens"), "output_tokens": n("output_tokens"),
             "cache_read_tokens": n("cache_read_input_tokens"), "cache_write_tokens": n("cache_creation_input_tokens"),
             "cost_usd": cost if isinstance(cost, (int, float)) else None}
@@ -94,32 +94,35 @@ def report_hub_usage(data: dict, model: str) -> None:
         pass
 
 
-def complete(system: str, user: str, schema: type[BaseModel], *,
-             cli: str | None = None, run=subprocess.run) -> Completion:
-    """One structured call: returns an instance of `schema`, or None with a reason."""
-    model = claude_model()
-    label = f"claude-code/{model}"
-    cli = cli or find_cli()
-    if not cli:
-        return Completion(None, label, ["Claude Code isn't installed (or set CLAUDE_CLI to claude.exe); "
-                                        "LLM extraction skipped"])
+def cli_version(cli: str, run=subprocess.run) -> str | None:
+    """'2.1.356', or None if it can't be asked."""
+    try:
+        proc = run([cli, "--version"], capture_output=True, text=True, encoding="utf-8", timeout=20,
+                   creationflags=_flags())
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    m = re.search(r"\d+(?:\.\d+)+", proc.stdout or "")
+    return m.group(0) if m else None
+
+
+def _flags() -> int:
+    return subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0  # type: ignore[attr-defined]
+
+
+def call_cli(cli: str, model: str, system: str, user: str, *, extra: tuple[str, ...] = (),
+             timeout: float, run=subprocess.run) -> tuple[dict, str | None]:
+    """One `claude -p` call with no tools, no MCP servers and no API key in its environment.
+    Returns (its JSON answer, None) or ({}, what went wrong)."""
     env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
     args = [cli, "-p", "--output-format", "json", "--tools", "", "--strict-mcp-config",
-            "--no-session-persistence", "--model", model, "--system-prompt", system,
-            "--json-schema", json.dumps(schema.model_json_schema(), separators=(",", ":"))]
-    flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0  # type: ignore[attr-defined]
-    timeout = _timeout()
-    started = time.monotonic()
+            "--no-session-persistence", "--model", model, "--system-prompt", system, *extra]
     try:
         proc = run(args, input=user, capture_output=True, text=True, encoding="utf-8", timeout=timeout,
-                   cwd=str(_sandbox()), env=env, creationflags=flags)
+                   cwd=str(_sandbox()), env=env, creationflags=_flags())
     except subprocess.TimeoutExpired:
-        return Completion(None, label, [f"Claude Code didn't answer within {timeout / 60:.0f} minutes"],
-                          time.monotonic() - started)
+        return {}, f"Claude Code didn't answer within {timeout / 60:.0f} minutes"
     except OSError as e:
-        return Completion(None, label, [f"couldn't start Claude Code ({e.__class__.__name__})"])
-    elapsed = time.monotonic() - started
-
+        return {}, f"couldn't start Claude Code ({e.__class__.__name__})"
     out = (proc.stdout or "").strip()
     try:
         data = json.loads(out.splitlines()[-1]) if out else {}
@@ -132,7 +135,26 @@ def complete(system: str, user: str, schema: type[BaseModel], *,
         detail = str(data.get("result") or (proc.stderr or "").strip()[:300] or f"exit code {proc.returncode}")
         if re.search(r"log(?:ged)? ?in|auth|sign(?:ed)? ?in", detail, re.I):
             detail += " (open Claude Code once and sign in with your Claude account)"
-        return Completion(None, label, [f"Claude Code failed: {detail}"], elapsed)
+        return {}, f"Claude Code failed: {detail}"
+    return data, None
+
+
+def complete(system: str, user: str, schema: type[BaseModel], *,
+             cli: str | None = None, run=subprocess.run) -> Completion:
+    """One structured call: returns an instance of `schema`, or None with a reason."""
+    model = claude_model()
+    label = f"claude-code/{model}"
+    cli = cli or find_cli()
+    if not cli:
+        return Completion(None, label, ["Claude Code isn't installed (or set CLAUDE_CLI to claude.exe); "
+                                        "LLM extraction skipped"])
+    started = time.monotonic()
+    data, error = call_cli(
+        cli, model, system, user, timeout=_timeout(), run=run,
+        extra=("--json-schema", json.dumps(schema.model_json_schema(), separators=(",", ":"))))
+    elapsed = time.monotonic() - started
+    if error:
+        return Completion(None, label, [error], elapsed)
 
     answer = data.get("structured_output")
     if answer is None:  # older Claude Code: the JSON comes back as the reply text

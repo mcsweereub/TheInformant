@@ -14,6 +14,7 @@ from rich.table import Table
 
 from ..errors import ConfigError
 from ..llm import ModelOption, current_model, model_options
+from ..llm.catalogue import check_models
 from ..llm.models import claude_code_installed
 from ..schema import SCHEMA_VERSION, CompanyProfile
 from .common import (
@@ -38,11 +39,28 @@ def save_model_choice(option: ModelOption, env_file: Path | None = None) -> Path
     return env_file
 
 
+def _print_check(found) -> None:
+    if found.new:
+        out.print("[green]New: " + ", ".join(found.new) + "[/green] (choose one with `informant model <name>`)")
+    elif found.claude_code or found.api:
+        out.print("No new models: the list is up to date.")
+    for family, why in found.unavailable.items():
+        out.print(f"[dim]{family}: {why}[/dim]")
+    if found.api_key == "rejected":
+        out.print("[yellow]The ANTHROPIC_API_KEY in your settings was rejected. "
+                  "Claude Code doesn't need it.[/yellow]")
+    for note in found.notes:
+        out.print(f"[yellow]{note}[/yellow]")
+
+
 @app.command("model")
 def model_cmd(
     choice: str | None = typer.Argument(
         None, help="Number from the list, or a model name like claude-haiku-5-5 or qwen3:4b."),
     list_only: bool = typer.Option(False, "--list", "-l", help="Just show the list."),
+    check: bool = typer.Option(
+        False, "--check", help="Ask Claude Code (and the API, if a key is set) which models exist now, "
+        "and add any new ones to the list."),
     json_mode: bool = JSON_OPT,
 ) -> None:
     """Choose which LLM extracts website data (Claude via Claude Code or the API, or local Ollama models)."""
@@ -50,6 +68,12 @@ def model_cmd(
     def body() -> None:
         nonlocal choice
         options, ollama_up = model_options()
+        found = None
+        if check:
+            found = check_models([o.model for o in options])
+            options, ollama_up = model_options()
+            if not json_mode:
+                _print_check(found)
         cur_backend, cur_model = current_model()
 
         if json_mode and (list_only or choice is None):
@@ -57,6 +81,7 @@ def model_cmd(
                 "ok": True, "command": "model",
                 "current": {"backend": cur_backend, "model": cur_model},
                 "ollama_running": ollama_up,
+                **({"check": found.to_dict()} if found else {}),
                 "models": [
                     {"number": i, "backend": o.backend, "model": o.model, "notes": o.notes,
                      "current": (o.backend, o.model) == (cur_backend, cur_model)}
@@ -77,7 +102,7 @@ def model_cmd(
                 out.print("[dim]Ollama isn't running, so local models aren't listed. "
                           "Start the Ollama app to see them.[/dim]")
             out.print(f"Current: [bold]{cur_backend}/{cur_model}[/bold]")
-            if list_only:
+            if list_only or (check and choice is None):
                 return
             if choice is None:
                 choice = typer.prompt("Choose a number (Enter to keep current)", default="",

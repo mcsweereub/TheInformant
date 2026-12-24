@@ -18,7 +18,7 @@ import anthropic
 from ..errors import ConfigError
 from ..progress import ProgressFn
 from .backends import claude, claude_code, ollama
-from .backends.base import CompleteFn, with_cache
+from .backends.base import KEY_PROBLEM, CompleteFn, Completion, with_cache
 from .budget import OLLAMA_TOTAL_CHAR_LIMIT, TOTAL_CHAR_LIMIT
 from .models import CLAUDE_BACKENDS, choose_backend, claude_model
 from .result import ExtractionResult
@@ -51,6 +51,18 @@ def _model_id(backend: str) -> str:
     return ollama.model_label()
 
 
+def _through_claude_code(refused: Completion, system, user, schema) -> Completion:
+    """The API key doesn't work: use your Claude plan instead, if Claude Code is installed.
+    Only ever in this direction. Nothing switches to the paid API by itself."""
+    if claude_code.find_cli() is None:
+        return refused
+    c = claude_code.complete(system, user, schema)
+    if c.data is not None:
+        c.notes.append("the Anthropic API key doesn't work, so your Claude plan was used "
+                       "through Claude Code instead")
+    return c
+
+
 def make_complete(client: anthropic.Anthropic | None = None,
                   cache=None) -> tuple[CompleteFn, str]:
     """The configured backend as a `complete(system, user, schema)` function, cached
@@ -60,7 +72,10 @@ def make_complete(client: anthropic.Anthropic | None = None,
     complete: CompleteFn
     if backend == "claude":
         def complete(system, user, schema):
-            return claude.complete(system, user, schema, client)
+            c = claude.complete(system, user, schema, client)
+            if c.problem == KEY_PROBLEM and client is None:
+                return _through_claude_code(c, system, user, schema)
+            return c
     elif backend == "claude_code":
         complete = claude_code.complete
     else:

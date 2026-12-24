@@ -644,7 +644,7 @@ The old "Offline" preset becomes "any preset + Local only".
 informant lookup greggs --preset deep                  # Claude Code engine, Opus
 informant lookup 00502851 --method both --depth standard --years all
 informant lookup 00502851 --engine local              # free; every step on Ollama
-informant lookup 00502851 --engine mixed --extract ollama/qwen3:4b --analysis claude_code/claude-opus-5-5
+informant lookup 00502851 --engine mixed --extract ollama/qwen3:4b --analysis claude_code/claude-opus-5-6
 informant lookup 00502851 --fallback defer            # if Claude Code is out, skip LLM steps for now
 informant lookup 00502851 --estimate                  # print the usage estimate and exit
 informant analyse --pending                           # upgrade local drafts once usage resets
@@ -676,15 +676,15 @@ Anthropic doesn't publish how many tokens a plan's windows hold, so v2 measures 
 ### 7.2 Which model for each step
 
 Lookups are rare, and the point of each one is the best possible result. So **every Claude step
-defaults to the most capable model, Opus 5.5** (also v1's default in `llm/models.py`). A step may
+defaults to the most capable model, Opus 5.6** (also v1's default in `llm/models.py`). A step may
 move to a cheaper model only if that loses no quality (D11):
 
 | Step | Default | Candidate to save usage | Rule |
 |------|---------|-------------------------|------|
-| Extraction | Opus 5.5 | Sonnet 5.5 | Moves only if it passes the test below in stage 3 |
-| Financial annotations | Opus 5.5 | none | Always Opus (judgement about causes) |
-| Analysis | Opus 5.5 | none | Always Opus (the main product) |
-| Research | Opus 5.5 | Sonnet 5.5 for the search loop | Moves only if it passes the test below in stage 5 |
+| Extraction | Opus 5.6 | Sonnet 5.6 | Moves only if it passes the test below in stage 3 |
+| Financial annotations | Opus 5.6 | none | Always Opus (judgement about causes) |
+| Analysis | Opus 5.6 | none | Always Opus (the main product) |
+| Research | Opus 5.6 | Sonnet 5.6 for the search loop | Moves only if it passes the test below in stage 5 |
 
 **The no-quality-loss test**: run both models on the same five reference companies' evidence.
 The cheaper model passes only if, on every company, (a) its verified-item count is at least 95% of
@@ -701,7 +701,7 @@ builder and the verifier are code.
 Assumptions for a mid-sized company: standard pack 150k tokens, deep pack 400k. Analysis output
 ~8k tokens, annotations ~3k, extraction ~3k. Research loop ~25 searches and ~250k cumulative input.
 
-| Run (Opus 5.5 throughout) | Input tokens | Equivalent cost |
+| Run (Opus 5.5 prices throughout) | Input tokens | Equivalent cost |
 |---------------------------|-------------:|----------------:|
 | Standard: extraction + annotations + analysis | ≈ 450k (≈ 150k new if the pack is cached across calls) | ≈ $1.10–2.00 |
 | Deep: the same with a 400k pack | ≈ 1.2M (≈ 400k new if cached) | ≈ $2.60–5.00 |
@@ -988,7 +988,7 @@ half after stage 0.
 | D3 | How citations are checked | Verbatim quotes checked by code against stored text (no second LLM pass, for now) |
 | D4 | How Claude research reaches the web | **Revised by the user:** cite Claude's browsing directly. WebFetch/WebSearch results are captured from the run and stored as evidence; The Informant does not re-fetch them |
 | D5 | How dynamic sections are structured | Claude picks sections; each built from 6 fixed block types; 2–3 required sections |
-| D6 | Default model and route | **Revised by the user:** a Claude Code engine does every LLM step, extraction included, on full text with Opus 5.5; local models are the free fallback and a "Local only" engine; the paid API gets no v2 work |
+| D6 | Default model and route | **Revised by the user:** a Claude Code engine does every LLM step, extraction included, on full text with Opus 5.6; local models are the free fallback and a "Local only" engine; the paid API gets no v2 work |
 | D7 | How lookup options are expressed | One `LookupOptions` object: presets (Quick/Standard/Deep) for gathering, engines (Claude Code/Local only/Mixed) for the LLM work, plus per-toggle overrides |
 | D8 | How far back the financial history goes and how reasons are found | All iXBRL filings up to 10 years by default (older scans at Deep); code detects material changes; Claude explains only those, from cited narrative |
 | D9 | How citations to Claude's web readings are checked and trusted | Quotes checked against the stored WebFetch reading, labelled "via Claude's reading", grade capped at C (the API variant was dropped with D6) |

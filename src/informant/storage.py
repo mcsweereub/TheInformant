@@ -13,13 +13,14 @@ import json
 import os
 import re
 import tempfile
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
 
-from .schema import SCHEMA_VERSION, CompanyProfile, Insights, utcnow
+from .schema import SCHEMA_VERSION, CompanyProfile, Insights, UserAnswer, utcnow
 
 INDEX_NAME = "index.json"
 INDEX_VERSION = 1
@@ -322,11 +323,34 @@ def save_insights(folder: Path, company_number: str, insights: Insights) -> Path
 
     The file is edited as raw JSON rather than re-saved through the model: profiles from
     older schemas would otherwise lose any section the current model can't read."""
+    def edit(data: dict[str, Any]) -> None:
+        data["insights"] = insights.model_dump(mode="json")
+
+    return _edit_saved(folder, company_number, edit)
+
+
+def save_answer(folder: Path, company_number: str, question_id: str, answer: str) -> Path:
+    """Answer one of a saved profile's open questions, changing nothing else in the file. The
+    answer is used the next time insights are written and the next time it's looked up."""
+    def edit(data: dict[str, Any]) -> None:
+        open_questions = data.get("open_questions") or []
+        q = next((x for x in open_questions if x.get("id") == question_id), None)
+        if q is None:
+            raise KeyError(question_id)
+        said = UserAnswer(id=question_id, question=q["question"], answer=answer, answered_at=utcnow())
+        data["open_questions"] = [x for x in open_questions if x is not q]
+        data["answers"] = [a for a in data.get("answers") or [] if a.get("id") != question_id]
+        data["answers"].append(said.model_dump(mode="json"))
+
+    return _edit_saved(folder, company_number, edit)
+
+
+def _edit_saved(folder: Path, company_number: str, edit: Callable[[dict[str, Any]], None]) -> Path:
     for entry in load_index(folder)["companies"]:
         if entry.get("company_number") == company_number and entry.get("file"):
             path = folder / entry["file"]
             data = json.loads(path.read_text(encoding="utf-8"))
-            data["insights"] = insights.model_dump(mode="json")
+            edit(data)
             write_atomic(path, json.dumps(data, indent=2, ensure_ascii=False))
             return path
     raise FileNotFoundError(f"no saved profile for {company_number} in {folder}")

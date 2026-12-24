@@ -8,14 +8,17 @@ from typing import Any
 
 from pydantic import BaseModel
 
+KEY_PROBLEM = "api_key"  # Completion.problem: the API key is missing or was rejected
+
 
 @dataclass
 class Completion:
     data: Any | None  # an instance of the requested schema, or None on failure
     model: str | None  # e.g. "claude-haiku-5-5" or "ollama/qwen3:4b"
-    notes: list[str] = field(default_factory=list)  # why it failed, if it did
+    notes: list[str] = field(default_factory=list)  # why it failed, or a change of route
     elapsed: float = 0.0  # seconds
     cached: bool = False  # answered from the local cache, no model call made
+    problem: str | None = None  # a kind of failure the caller can act on (KEY_PROBLEM)
 
 
 # complete(system_prompt, user_message, schema) -> Completion

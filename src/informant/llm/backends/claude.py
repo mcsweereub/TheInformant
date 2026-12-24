@@ -13,9 +13,44 @@ from ..budget import TOTAL_CHAR_LIMIT
 from ..models import claude_model
 from ..result import ExtractionResult
 from ..single import extract_single
-from .base import Completion
+from .base import KEY_PROBLEM, Completion
 
 DEFAULT_EFFORT = "low"  # extraction from supplied text is a simple task
+
+
+# Whether each key tried in this run worked (memory only, never written anywhere).
+_key_works: dict[str, bool] = {}
+
+
+def key_state() -> str:
+    """missing, ok, rejected, or unknown (set, but not tried yet in this run)."""
+    key = (os.environ.get("ANTHROPIC_API_KEY") or "").strip()
+    if not key:
+        return "missing"
+    return {True: "ok", False: "rejected", None: "unknown"}[_key_works.get(key)]
+
+
+def _note_key(works: bool) -> None:
+    key = (os.environ.get("ANTHROPIC_API_KEY") or "").strip()
+    if key:
+        _key_works[key] = works
+
+
+def list_models(client: anthropic.Anthropic | None = None) -> tuple[str, list[str]]:
+    """(key state, model names the API offers). Reading the list is free, so this is also how
+    a key is tested without spending anything."""
+    if client is None and key_state() == "missing":
+        return "missing", []
+    try:
+        client = client or anthropic.Anthropic(timeout=20, max_retries=1)
+        names = [m.id for m in client.models.list(limit=100).data]
+    except (anthropic.AuthenticationError, anthropic.PermissionDeniedError):
+        _note_key(False)
+        return "rejected", []
+    except anthropic.AnthropicError:
+        return "unknown", []
+    _note_key(True)
+    return "ok", names
 
 
 def complete(system: str, user: str, schema: type[BaseModel],
@@ -23,6 +58,11 @@ def complete(system: str, user: str, schema: type[BaseModel],
     """One structured call: returns an instance of `schema`, or None with a reason."""
     model = claude_model()
     effort = os.environ.get("INFORMANT_EFFORT", DEFAULT_EFFORT)
+    own_client = client is None
+    if own_client and key_state() in ("missing", "rejected"):
+        what = "is not set" if key_state() == "missing" else "was rejected"
+        return Completion(None, model, [f"ANTHROPIC_API_KEY {what}; LLM extraction skipped"],
+                          problem=KEY_PROBLEM)
     started = time.monotonic()
     try:
         client = client or anthropic.Anthropic()
@@ -38,7 +78,10 @@ def complete(system: str, user: str, schema: type[BaseModel],
             output_format=schema,
         )
     except anthropic.AuthenticationError:
-        return Completion(None, model, ["Anthropic API key rejected; LLM extraction skipped"])
+        if own_client:
+            _note_key(False)
+        return Completion(None, model, ["Anthropic API key rejected; LLM extraction skipped"],
+                          problem=KEY_PROBLEM)
     except anthropic.APIStatusError as e:
         return Completion(None, model, [f"LLM request failed ({e.status_code}): {e.message}"])
     except anthropic.APIConnectionError:

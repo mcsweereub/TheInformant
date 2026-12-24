@@ -41,7 +41,13 @@ Ollama, then saves your pick to `.env`. You can also pass a choice directly:
   signed in with your Claude account: no API key. It runs headless with every tool switched off, so it only
   reads the page text and answers. Set `CLAUDE_CLI` if `claude` isn't found. This is what `auto` picks when
   Claude Code is installed.
-- **Claude API (paid).** Needs `ANTHROPIC_API_KEY` in `.env`.
+- **Claude API (paid).** Needs `ANTHROPIC_API_KEY` in `.env`. If the key is missing or rejected and
+  Claude Code is installed, your Claude plan is used instead, with a note saying so. It never works the
+  other way round: nothing switches to the paid API by itself.
+
+The default Claude model is `claude-opus-5-6`. `uv run informant model --check` asks Claude Code which models
+your plan has now (one very short question per family, no API key) and adds new ones to the list. Claude Code
+only knows the models its installed version ships with, so run `claude update` first.
 
 `INFORMANT_LLM` is `claude_code`, `claude` (API), `ollama` or `auto`. `INFORMANT_MODEL` picks the Claude
 model for both Claude routes; when MyHub starts the module, the model you gave it there (`HUB_CLAUDE_MODEL`)
@@ -172,10 +178,31 @@ The LLM also records, from any source (website pages or Wikipedia):
 - `funding.shareholders`: organisations reported to hold shares, with the stake if given.
   Individual people aren't recorded; officially registered controllers are in `ownership`.
 - `key_facts`: short, self-contained statements about the company.
+- `findings`: whatever is particular to this company and has no field of its own: how it charges, what it
+  depends on, a target with a date, a problem it admits. The model names the topic itself.
+- `measures`: figures the company gives about itself, under its own name for them ("covers served",
+  "aircraft on lease").
+
+Findings and measures are open-ended, so each must carry a quote. Code checks that the quote is in the source
+word for word and holds the figure claimed, and drops the rest. They're read from the website, Wikipedia and
+PDF accounts, and feed the insights.
 
 Every entry is checked against the source text: a milestone's year and most of its words
 must appear there, investors and shareholders must be named there, and duplicates are
 merged. Each entry records the page it came from.
+
+## Questions for you
+
+When a lookup can't settle something, it asks instead of guessing:
+
+- which company you mean, when a name fits several on the register;
+- the website, when none is found or nothing on it proves it's theirs;
+- up to three points the company's own pages leave unclear.
+
+Press Enter to skip and it carries on with its best guess. `--no-ask` turns questions off, and `--json` never
+asks. Answers are saved in `answers`, aren't asked again, and are given to the model next time as facts from
+you. Unanswered points stay in `open_questions`. From Python, pass `ask=` and `load_previous=` to
+`research_company` (see [questions.py](src/informant/questions.py)).
 
 ## Customers
 

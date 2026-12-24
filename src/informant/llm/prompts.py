@@ -7,6 +7,8 @@ from typing import Annotated, Any, Literal, get_args
 
 from pydantic import BaseModel, BeforeValidator, Field
 
+from .evidence import FINDINGS_GUIDE, UNCLEAR_GUIDE, FindingList, MeasureList, UnclearList
+
 # A fixed vocabulary keeps categorisation consistent across companies. It is part
 # of the output schema itself (an enum), so a model that honours the schema can't
 # write anything else.
@@ -89,7 +91,9 @@ List up to 15 of the main products, services or product lines, each with a one-s
 List up to 15 physical sites the company operates now that the pages name, such as offices, factories or flagship locations. For a chain with hundreds of shops, give only the headquarters and mention the shop network in the summary. Places that matter only to its history (a first shop, a former factory) belong in the milestones instead.
 {KEY_FACTS_GUIDE}
 {HISTORY_AND_FUNDING_GUIDE}
-For each product, site, milestone, funding round, shareholder and customer, set source_page to the web address shown on the PAGE line of the page where you found it.
+{FINDINGS_GUIDE}
+{UNCLEAR_GUIDE}
+For each product, site, milestone, funding round, shareholder, customer, finding and measure, set source_page to the web address shown on the PAGE line of the page where you found it.
 
 Every value you write must describe this particular company and come from its pages. Never copy wording from these instructions into your answer."""
 
@@ -159,6 +163,9 @@ class WebsiteExtraction(BaseModel):
     funding_rounds: FundingList
     shareholders: ShareholderList
     customers: CustomerList
+    findings: FindingList = []
+    measures: MeasureList = []
+    unclear: UnclearList = []
 
 
 # --- staged extraction: notes per part, then one merge ------------------------
@@ -178,8 +185,8 @@ What to record:
 Products: up to 15 of the products, services or product lines this part mentions, each with a one-sentence description and a short category.
 Sites: up to 15 physical sites the company operates now that this part names, such as offices, factories or flagship locations. Places that matter only to its history belong in the milestones instead.
 Target markets: the kinds of customers or the regions the company sells to.
-""" + HISTORY_AND_FUNDING_GUIDE + """
-For each product, site, milestone, funding round, shareholder and customer, set source_page to the web address shown on the PAGE line of the page where you found it.
+""" + HISTORY_AND_FUNDING_GUIDE + "\n" + FINDINGS_GUIDE + """
+For each product, site, milestone, funding round, shareholder, customer, finding and measure, set source_page to the web address shown on the PAGE line of the page where you found it.
 
 Every value you write must describe this particular company and come from this text. Never copy wording from these instructions into your answer."""
 
@@ -193,6 +200,8 @@ class ChunkFindings(BaseModel):
     funding_rounds: FundingList
     shareholders: ShareholderList
     customers: CustomerList
+    findings: FindingList = []
+    measures: MeasureList = []
 
 
 MERGE_SYSTEM_PROMPT = f"""You combine research notes about a company into a short profile for a personal research database. You reply with JSON only.

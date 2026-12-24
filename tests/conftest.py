@@ -36,6 +36,9 @@ def no_cache_by_default(monkeypatch, tmp_path_factory):
     # The Claude backend uses httpx2, which respx can't intercept: never let a test reach
     # the paid API with a real key.
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    # Nor the user's Claude plan through an installed Claude Code: tests that need a CLI supply
+    # a fake one.
+    monkeypatch.setattr("informant.llm.backends.claude_code.find_cli", lambda: None)
     # Tests mock made-up hosts; the private-address guard (which looks hosts up in DNS)
     # is tested on its own in test_httpsafe.py.
     monkeypatch.setenv("INFORMANT_NETGUARD", "off")

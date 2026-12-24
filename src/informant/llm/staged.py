@@ -20,6 +20,7 @@ import os
 from ..progress import ProgressFn, emit
 from .backends.base import CompleteFn
 from .budget import fair_shares, remove_repeated_lines
+from .evidence import MAX_FINDINGS, MAX_MEASURES, ExtractedFinding, ExtractedMeasure
 from .prompts import (
     MAX_CUSTOMERS,
     MAX_FUNDING,
@@ -169,6 +170,8 @@ def extract_staged(company_name: str, pages: list, complete: CompleteFn,
     funding: list[ExtractedFunding] = []
     shareholders: list[ExtractedShareholder] = []
     customers: list[ExtractedCustomer] = []
+    findings: list[ExtractedFinding] = []
+    measures: list[ExtractedMeasure] = []
     model: str | None = None
     elapsed = 0.0
     calls = 0
@@ -200,6 +203,8 @@ def extract_staged(company_name: str, pages: list, complete: CompleteFn,
         funding += f.funding_rounds
         shareholders += f.shareholders
         customers += f.customers
+        findings += f.findings
+        measures += f.measures
 
     facts = _dedupe(facts, _norm)
     all_facts = facts
@@ -248,6 +253,8 @@ def extract_staged(company_name: str, pages: list, complete: CompleteFn,
         funding_rounds=funding,
         shareholders=shareholders,
         customers=customers,
+        findings=findings[:MAX_FINDINGS],
+        measures=measures[:MAX_MEASURES],
     )
     result = finish(data, model, notes, source_text="\n".join(chunks), company_name=company_name)
     result.strategy = "staged"

@@ -5,14 +5,14 @@ description = "Research UK companies into structured JSON profiles."
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "anthropic>=2.11.0",
+    "anthropic>=2.25.0",
     "beautifulsoup4>=4.15.0",
     "fonttools>=4.68.0",
     "httpx>=0.28.1",
     "pillow>=13.0.0",
     "playwright>=1.65.2",
     "pydantic>=2.14.4",
-    "pypdf>=7.1.1",
+    "pypdf>=7.2.0",
     "pytesseract>=0.3.13",
     "python-dotenv>=1.2.4",
     "rich>=15.0.0",

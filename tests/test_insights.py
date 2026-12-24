@@ -4,7 +4,13 @@ profile file without disturbing anything else. A fake `complete`; no real LLM ca
 import json
 
 from informant.llm.backends.base import Completion
-from informant.llm.insights import DraftInsight, InsightsDraft, build_brief, write_insights
+from informant.llm.insights import (
+    DraftInsight,
+    InsightsDraft,
+    _worked_out,
+    build_brief,
+    write_insights,
+)
 from informant.pipeline import generate_insights
 from informant.schema import (
     CompanyProfile,
@@ -49,6 +55,21 @@ def test_brief_has_facts_but_no_individual_names():
     assert "Sss Capital Holdings Limited" in brief  # corporate owner
     assert "Hudson" not in brief and "HUDSON" not in brief  # individuals only as counts
     assert "Individuals with significant control (current): 1" in brief
+
+
+def test_figures_worked_out_from_the_brief_are_checked_not_dropped():
+    f = {28026.0, 3889.0, 853.0, 2148700000.0, 2014400000.0}
+    assert _worked_out("28,026 + 3,889 + 853 = 32,768", f) == "32768"
+    assert _worked_out("(£2,148,700,000 - £2,014,400,000) / 2,014,400,000 * 100 = 6.7%", f) == "6"
+    assert _worked_out("28,026 + 3,889 = 32,768", f) is None  # wrong
+    assert _worked_out("28,026 + 4,742 = 32,768", f) is None  # 4,742 isn't in the brief
+    for bad in ("__import__('os') = 1", "853 ** 853 = 1", "853 / 0 = 1", "= 5", "853", "9" * 300 + " = 9"):
+        assert _worked_out(bad, f) is None
+
+    draft = InsightsDraft(summary="Fine.", calculations=["2,184,000 / 24 = 91,000", "2,184,000 * 24 = 777,777"], insights=[
+        DraftInsight(topic="financials", title="Assets per head", detail="About 91,000 for each employee."),
+        DraftInsight(topic="financials", title="Nonsense", detail="It comes to 777,777.")])
+    assert [i.title for i in write_insights(profile(), fake(draft)).items] == ["Assets per head"]
 
 
 def test_answers_naming_people_or_inventing_figures_are_dropped():

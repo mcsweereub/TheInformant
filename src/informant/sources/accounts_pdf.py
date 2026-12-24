@@ -122,10 +122,16 @@ TOPICS: dict[str, tuple[re.Pattern[str], bool]] = {
                                 r"interests in (voting rights|shares)|major shareholders", re.I), False),
     "parent": (re.compile(r"ultimate (parent|controlling party|holding company)", re.I), False),
     "auditor": (re.compile(r"independent auditors?['’]? report", re.I), False),
+    # Where a report says what is particular to the company, in its own terms.
+    "strategy": (re.compile(r"(our strategy|business model|strategic report|review of the business|"
+                            r"business review)", re.I), False),
+    "risks": (re.compile(r"principal risks( and uncertainties)?", re.I), False),
+    "outlook": (re.compile(r"(outlook|future developments|post balance sheet events|"
+                           r"events after the (reporting|balance sheet) (period|date))", re.I), False),
 }
 FIGURE_TOPICS = ("income_statement", "balance_sheet", "cash_flow", "highlights")
 # Topics often mentioned in passing ("engagement with major shareholders"): need a heading.
-TITLE_TOPICS = ("shareholders", "parent")
+TITLE_TOPICS = ("shareholders", "parent", "strategy", "risks", "outlook")
 _NUMBER = re.compile(r"\(?\d{1,3}(?:[,\s]\d{3})+(?:\.\d+)?\)?|\(?\d+\.\d+\)?|\(?\d{3,}\)?")
 
 
@@ -158,7 +164,7 @@ def _looks_like_contents(text: str) -> bool:
     return hits >= 4 and _figures(text) < 60
 
 
-def select_pages(texts: list[str], *, figure_pages: int = 6, other_pages: int = 6) -> list[PdfPage]:
+def select_pages(texts: list[str], *, figure_pages: int = 6, other_pages: int = 9) -> list[PdfPage]:
     """Pick the pages worth reading: the best page for each financial statement (a
     heading plus plenty of figures), and the pages that mention employees, activities,
     shareholders, the parent and the auditor."""

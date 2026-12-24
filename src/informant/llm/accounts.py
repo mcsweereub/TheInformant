@@ -13,22 +13,46 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, Field
 
 from .backends.base import CompleteFn
+from .evidence import (
+    FINDINGS_GUIDE,
+    ExtractedFinding,
+    ExtractedMeasure,
+    FindingList,
+    MeasureList,
+    check_evidence,
+)
 from .result import echoed
 
-Unit = Literal["units", "thousands", "millions", "billions"]
+
+def _known_unit(value):
+    """'£m', "£'000", 'Millions' and so on, as one of the four words."""
+    if not isinstance(value, str):
+        return value
+    v = re.sub(r"[^a-z0-9]", "", value.lower())
+    if "000000000" in v or v.startswith("b") or v.endswith("bn"):
+        return "billions"
+    if "000000" in v or v in ("m", "mn", "gbpm", "usdm", "eurm") or "million" in v:
+        return "millions"
+    if "000" in v or v in ("k", "gbpk") or "thousand" in v:
+        return "thousands"
+    return "units"
+
+
+Unit = Annotated[Literal["units", "thousands", "millions", "billions"], BeforeValidator(_known_unit)]
 SCALE = {"units": 1, "thousands": 1_000, "millions": 1_000_000, "billions": 1_000_000_000}
 FIGURE_FIELDS = ("turnover", "gross_profit", "operating_profit", "profit_before_tax",
                  "profit_after_tax", "total_assets", "net_assets", "cash")
-MAX_CHARS = 14_000  # per call
+MAX_CHARS = 14_000  # per call, for a local model
+CLAUDE_MAX_CHARS = 90_000
 
 FIGURES_PROMPT = """You read pages from a company's annual report and copy out its headline figures for a personal research database. You reply with JSON only.
 
 For the current year and the previous year (the two columns most statements show), give:
 period_end: the year-end date as written, e.g. "27 December 2025".
-currency: GBP, USD or EUR.
+currency: the three-letter code, for example GBP, USD or EUR.
 unit: the unit in the column heading: units, thousands (£000 or £'000) or millions (£m).
 turnover (revenue; for a bank, total income), gross_profit, operating_profit, profit_before_tax, profit_after_tax, total_assets, net_assets (total equity), cash (cash and cash equivalents).
 Copy each figure exactly as printed in its column, keeping brackets for negative numbers, for example "1,509.9" or "(12.3)". If the group (consolidated) and the parent company are both shown, use the group figures. Leave a figure empty if the pages don't show it. Never calculate a figure yourself."""
@@ -40,7 +64,8 @@ principal_activities: one sentence on what the company does, as the report state
 auditor: the name of the audit firm.
 ultimate_controlling_party: the organisation the report names as the ultimate parent or controlling party.
 employees: the average number of employees in the latest year, as printed.
-substantial_shareholders: organisations the report lists as holding notable stakes (for example in a table of substantial shareholdings), each with its stake as printed. Leave out individual people."""
+substantial_shareholders: organisations the report lists as holding notable stakes (for example in a table of substantial shareholdings), each with its stake as printed. Leave out individual people.
+""" + FINDINGS_GUIDE
 
 
 class ExtractedYear(BaseModel):
@@ -72,6 +97,8 @@ class FactsExtraction(BaseModel):
     ultimate_controlling_party: str
     employees: str
     substantial_shareholders: Annotated[list[StakeHolder], Field(max_length=20)]
+    findings: FindingList = []
+    measures: MeasureList = []
 
 
 @dataclass
@@ -81,6 +108,8 @@ class AccountsResult:
     auditor: str | None = None
     ultimate_controlling_party: str | None = None
     shareholders: list[tuple[str, str | None]] = field(default_factory=list)
+    findings: list[ExtractedFinding] = field(default_factory=list)
+    measures: list[ExtractedMeasure] = field(default_factory=list)
     model: str | None = None
     notes: list[str] = field(default_factory=list)
 
@@ -93,40 +122,90 @@ _MONTH_NAMES = {m.lower(): i for i, m in enumerate(
      "October", "November", "December"], 1)}
 
 
+# One printed figure: 1,509.9 / 1 509.9 / 1509.9, or the continental 1.509.900,50.
+_PRINTED = re.compile(r"\d{1,3}(?:[,\s\u00a0]\d{3})+(?:\.\d+)?(?!\d)|\d{1,3}(?:\.\d{3}){2,}(?:,\d+)?(?!\d)"
+                      r"|\d{1,3}\.\d{3},\d+|\d+(?:\.\d+)?|\.\d+")
+_OWN_SCALE = re.compile(r"^[\s)]*(bn|billion|m|mn|million|k|thousand)\b", re.I)
+_NIL = re.compile(r"^\W*(nil|zero)\W*$", re.I)
+_CURRENCY = {"£": "GBP", "$": "USD", "€": "EUR", "STG": "GBP", "POU": "GBP", "STE": "GBP"}
+
+
+def _printed(text: str) -> tuple[str, str] | None:
+    """(the figure as printed, what follows it), ignoring any note reference after it."""
+    m = _PRINTED.search(text or "")
+    return (m.group(0), text[m.end():]) if m else None
+
+
 def parse_figure(text: str) -> float | None:
-    """'1,509.9' -> 1509.9; '(12.3)' or '-12.3' -> -12.3; '' or '-' -> None."""
-    t = (text or "").strip().replace("£", "").replace("$", "").replace("€", "")
-    if not re.search(r"\d", t):
+    """'1,509.9' -> 1509.9; '(12.3)', '-12.3' or '12.3-' -> -12.3; 'nil' -> 0; '' or '-' -> None."""
+    t = (text or "").strip()
+    if _NIL.match(t):
+        return 0.0
+    found = _printed(t)
+    if found is None:
         return None
-    negative = t.startswith("(") or t.startswith("-") or t.startswith("−")
-    digits = _DIGITS.sub("", t)
-    if digits.count(".") > 1 or not digits.strip("."):
-        return None
-    value = float(digits)
+    raw, rest = found
+    if re.fullmatch(r"\d{1,3}(\.\d{3})+,\d+|\d{1,3}(\.\d{3}){2,}", raw):  # continental
+        value = float(raw.replace(".", "").replace(",", "."))
+    else:
+        value = float(re.sub(r"[,\s\u00a0]", "", raw))
+    before = t[:t.index(raw)]
+    negative = (("(" in before and ")" in rest) or bool(re.search(r"[-−–]\s*[£$€]?\s*$", before))
+                or bool(re.match(r"[-−–](?!\s*\d)", rest)))
     return -value if negative else value
+
+
+def own_scale(text: str) -> int | None:
+    """The scale a figure carries itself: '£1.5m' -> 1,000,000 (whatever the column says)."""
+    found = _printed(text or "")
+    m = _OWN_SCALE.match(found[1]) if found else None
+    if m is None:
+        return None
+    return {"b": 1_000_000_000, "m": 1_000_000}.get(m.group(1)[0].lower(), 1_000)
 
 
 def figure_in_text(text: str, page_text_compact: str) -> bool:
     """The figure's digits appear in the pages (ignoring commas and spaces)."""
-    digits = _DIGITS.sub("", text or "")
+    if _NIL.match(text or ""):
+        return "nil" in page_text_compact.lower()
+    found = _printed(text or "")
+    digits = _DIGITS.sub("", found[0]) if found else ""
     return len(digits.replace(".", "")) >= 2 and digits in page_text_compact
 
 
+def currency_code(text: str) -> str:
+    t = (text or "").strip().upper()
+    if t[:1] in _CURRENCY:
+        return _CURRENCY[t[:1]]
+    code = re.sub(r"[^A-Z]", "", t)[:3]
+    return _CURRENCY.get(code, code) if len(code) == 3 else "GBP"
+
+
+def _month(word: str) -> int | None:
+    w = word.lower()[:3]
+    return next((v for k, v in _MONTH_NAMES.items() if k[:3] == w), None) if len(word) >= 3 else None
+
+
 def parse_date(text: str, fallback: date | None) -> date | None:
+    """The year end however it's written: 27 December 2025, 31st Mar 2026, December 31, 2025,
+    2025-06-30, 31/12/2025 or 31.12.25 (day first, as UK accounts are)."""
     t = (text or "").strip()
-    m = re.search(r"(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})", t)
-    if m and m.group(2).lower()[:3] in {k[:3] for k in _MONTH_NAMES}:
-        month = next(v for k, v in _MONTH_NAMES.items() if k[:3] == m.group(2).lower()[:3])
+    tries: list[tuple[int, int | None, int]] = []
+    if m := re.search(r"(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?([A-Za-z]+)\.?,?\s+(\d{4})", t):
+        tries.append((int(m[3]), _month(m[2]), int(m[1])))
+    if m := re.search(r"([A-Za-z]+)\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})", t):
+        tries.append((int(m[3]), _month(m[1]), int(m[2])))
+    if m := re.search(r"(\d{4})-(\d{2})-(\d{2})", t):
+        tries.append((int(m[1]), int(m[2]), int(m[3])))
+    if m := re.search(r"\b(\d{1,2})[/.](\d{1,2})[/.](\d{4}|\d{2})\b", t):
+        year = int(m[3]) + (2000 if len(m[3]) == 2 else 0)
+        tries.append((year, int(m[2]), int(m[1])))
+    for year, month, day in tries:
         try:
-            return date(int(m.group(3)), month, int(m.group(1)))
+            if month:
+                return date(year, month, day)
         except ValueError:
-            pass
-    m = re.search(r"(\d{4})-(\d{2})-(\d{2})", t)
-    if m:
-        try:
-            return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
-        except ValueError:
-            pass
+            continue
     return fallback
 
 
@@ -141,16 +220,16 @@ def fix_ocr_name(name: str) -> str:
     return " ".join(words)
 
 
-def _pages_text(pages, topics: tuple[str, ...] | None) -> str:
+def _pages_text(pages, topics: tuple[str, ...] | None, limit: int = MAX_CHARS) -> str:
     chosen = [p for p in pages if topics is None or set(p.topics) & set(topics)] or list(pages)
     parts, total = [], 0
     for p in chosen:
         block = f"=== PAGE {p.number} ({', '.join(p.topics)})\n{p.text.strip()}"
-        if total + len(block) > MAX_CHARS:
-            block = block[:max(0, MAX_CHARS - total)]
+        if total + len(block) > limit:
+            block = block[:max(0, limit - total)]
         parts.append(block)
         total += len(block)
-        if total >= MAX_CHARS:
+        if total >= limit:
             break
     return "\n\n".join(parts)
 
@@ -159,12 +238,14 @@ def _pages_text(pages, topics: tuple[str, ...] | None) -> str:
 
 
 def extract_accounts(company_name: str, pages, made_up: date | None,
-                     complete: CompleteFn) -> AccountsResult:
+                     complete: CompleteFn, *, max_chars: int = MAX_CHARS) -> AccountsResult:
     result = AccountsResult()
     if not pages:
         return result
-    figure_text = _pages_text(pages, ("income_statement", "balance_sheet", "cash_flow", "highlights"))
-    fact_text = _pages_text(pages, ("employees", "activities", "shareholders", "parent", "auditor"))
+    figure_text = _pages_text(pages, ("income_statement", "balance_sheet", "cash_flow", "highlights"),
+                              max_chars)
+    fact_text = _pages_text(pages, ("employees", "activities", "shareholders", "parent", "auditor",
+                                    "strategy", "risks", "outlook"), max_chars)
     # Page text without commas and spaces, so "1,509.9" and "1509.9" both match.
     compact_all = re.sub(r"[,\s]", "", "\n".join(p.text for p in pages))
 
@@ -186,7 +267,7 @@ def extract_accounts(company_name: str, pages, made_up: date | None,
             seen_ends.add(end)
             scale = SCALE.get(year.unit, 1)
             period: dict = {"period_end": end.isoformat(),
-                            "currency": (year.currency or "GBP").upper()[:3]}
+                            "currency": currency_code(year.currency)}
             for name in FIGURE_FIELDS:
                 raw = getattr(year, name)
                 value = parse_figure(raw)
@@ -196,7 +277,7 @@ def extract_accounts(company_name: str, pages, made_up: date | None,
                     dropped += 1
                     continue
                 key = "profit_loss" if name == "profit_after_tax" else name
-                period[key] = value * scale
+                period[key] = value * (own_scale(raw) or scale)
             if len(period) > 2:
                 result.periods.append(period)
         if dropped:
@@ -210,6 +291,8 @@ def extract_accounts(company_name: str, pages, made_up: date | None,
             result.notes.append(f"facts not read: {f.notes[-1] if f.notes else 'no result'}")
         else:
             d = f.data
+            result.findings, result.measures = check_evidence(d.findings, d.measures, fact_text,
+                                                              result.notes)
             tokens = set(re.findall(r"[a-z]{3,}", " ".join(p.text for p in pages).lower()))
 
             def grounded(value: str, share: float) -> str | None:

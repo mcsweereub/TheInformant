@@ -101,6 +101,20 @@ def _print_history_and_funding(profile: CompanyProfile) -> None:
         out.print(f"[dim]{len(profile.key_facts)} key facts in the JSON file[/dim]")
 
 
+def _print_findings(profile: CompanyProfile) -> None:
+    """What is particular to this company, its own measures, and what's still unclear."""
+    if profile.findings:
+        out.print(f"Findings ({len(profile.findings)}):")
+        for f in profile.findings[:8]:
+            out.print(f"  {f.topic}: {f.text}", highlight=False, markup=False)
+    if profile.measures:
+        out.print("Its own measures: " + "; ".join(
+            f"{m.name} {m.value}" + (f" ({m.period})" if m.period else "") for m in profile.measures[:8]),
+            highlight=False, markup=False)
+    for q in profile.open_questions:
+        out.print(f"  Unclear: {q.question}", highlight=False, markup=False)
+
+
 def _print_public_records(profile: CompanyProfile) -> None:
     lei = profile.lei
     if lei.lei:

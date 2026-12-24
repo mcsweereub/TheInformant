@@ -7,15 +7,20 @@ from collections.abc import Callable
 
 from ...cache import LlmCache
 from ...llm import ExtractionResult, current_model, extract_with_llm
+from ...llm.insights import individual_names, names_individual
 from ...progress import ProgressFn, emit
+from ...questions import detail_id
 from ...schema import (
     CompanyProfile,
     Customer,
+    Finding,
     Funding,
     FundingRound,
     KeyFact,
     Location,
+    Measure,
     Milestone,
+    OpenQuestion,
     Product,
     Shareholder,
     Source,
@@ -23,7 +28,7 @@ from ...schema import (
     WebPage,
     Website,
 )
-from .discovery import discover_website
+from .discovery import Discovery, discover_website
 from .extract import (
     detect_tech,
     extract_analytics_ids,
@@ -74,13 +79,15 @@ def research_website(
     extra_material: list[Page] | None = None,
     search=None,
     after_crawl: Callable[[CrawlResult], list[Page]] | None = None,
+    confirm_site: Callable[[Discovery], Discovery] | None = None,
 ) -> CompanyProfile:
     """Fill the website-derived sections of `profile` in place and return it.
 
     `extra_material` (e.g. the Wikipedia article) is given to the LLM alongside the
     website's pages, and on its own if no website is found. `after_crawl` is called with
     the crawl result before the LLM runs (e.g. to read the site's job board or feeds);
-    the pages it returns are added to the LLM material."""
+    the pages it returns are added to the LLM material. `confirm_site` may replace the site
+    that was found (or not found) before it is read, e.g. by asking the user."""
     ident = profile.identity
     extra = [p for p in (extra_material or []) if p.text.strip()]
     postcode = next(
@@ -113,6 +120,8 @@ def research_website(
         user_url=user_url,
         search=search,
     )
+    if confirm_site is not None:
+        found = confirm_site(found)
     site = Website(
         url=found.url,
         discovered_via=found.via,
@@ -229,7 +238,7 @@ def extract_from_material(profile: CompanyProfile, material: list[Page], *,
     llm = extract_with_llm(profile.identity.name, material, strategy=llm_strategy,
                            progress=progress, cache=llm_cache)
     profile.website.notes.extend(llm.notes)
-    _merge_llm(profile, llm, [p.url for p in material])
+    _merge_llm(profile, llm, [p.url for p in material if p.kind != "user"])
     if llm.data is None:
         emit(progress, "llm", "failed", llm.notes[-1] if llm.notes else "No result",
              strategy=llm.strategy)
@@ -260,6 +269,41 @@ def _source_for(claimed: str, page_urls: list[str], site_url: str | None) -> lis
     by_norm = {norm(u): u for u in page_urls}
     url = by_norm.get(norm(claimed)) if claimed else None
     return [Source(name="llm_extraction", url=url or site_url)]
+
+
+def add_evidence(profile: CompanyProfile, findings: list, measures: list,
+                 sources: Callable[[str], list[Source]]) -> None:
+    """Add checked findings and measures, leaving out repeats and any that name an individual on
+    the register (this is a record of organisations)."""
+    people = individual_names(profile)
+    have = {f.text.lower() for f in profile.findings}
+    for f in findings:
+        if f.finding.lower() in have or names_individual(f"{f.topic} {f.finding} {f.why_it_matters} {f.quote}", people):
+            continue
+        have.add(f.finding.lower())
+        profile.findings.append(Finding(topic=f.topic, text=f.finding, why_it_matters=f.why_it_matters or None,
+                                        quote=f.quote, sources=sources(f.source_page)))
+    known = {(m.name.lower(), m.value.lower(), (m.period or "").lower()) for m in profile.measures}
+    for m in measures:
+        key = (m.name.lower(), m.value.lower(), m.period.lower())
+        if key in known or names_individual(f"{m.name} {m.quote}", people):
+            continue
+        known.add(key)
+        profile.measures.append(Measure(name=m.name, value=m.value, period=m.period or None,
+                                        quote=m.quote, sources=sources(m.source_page)))
+
+
+def _open_questions(profile: CompanyProfile, unclear: list) -> list[OpenQuestion]:
+    """What the model found unclear, less anything about an individual or already answered."""
+    people, answered = individual_names(profile), {a.id for a in profile.answers}
+    out: dict[str, OpenQuestion] = {}
+    for u in unclear:
+        text = " ".join(u.question.split())
+        key = detail_id(text)
+        if text and key not in answered and not names_individual(" ".join([text, u.why, *u.options]), people):
+            out.setdefault(key, OpenQuestion(id=key, question=text[:300], why=u.why.strip()[:300] or None,
+                                             options=[o.strip()[:120] for o in u.options if o.strip()]))
+    return list(out.values())
 
 
 def _merge_llm(profile: CompanyProfile, llm: ExtractionResult, page_urls: list[str]) -> None:
@@ -307,6 +351,8 @@ def _merge_llm(profile: CompanyProfile, llm: ExtractionResult, page_urls: list[s
     ]
     profile.key_facts = [KeyFact(text=f, sources=[Source(name="llm_extraction", url=site_url)])
                          for f in d.key_facts]
+    add_evidence(profile, d.findings, d.measures, lambda page: _source_for(page, page_urls, site_url))
+    profile.open_questions = _open_questions(profile, d.unclear)
     profile.funding = Funding(
         rounds=[FundingRound(year=r.year or None, round=r.round or None, amount=r.amount or None,
                              investors=r.investors,

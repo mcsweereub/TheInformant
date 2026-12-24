@@ -11,7 +11,8 @@ Raises InformantError subclasses (see errors.py) on failure.
 from __future__ import annotations
 
 import os
-from collections.abc import Iterable
+import re
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
 from .cache import AccountsCache, LlmCache, PageCache, cache_enabled
@@ -19,7 +20,8 @@ from .errors import ConfigError, InformantError, NotFoundError
 from .group import group_companies as group_companies  # re-exported: library API
 from .group import overseas_group_companies as overseas_group_companies
 from .llm import judge_headlines, make_complete, write_insights
-from .llm.accounts import extract_accounts
+from .llm.accounts import CLAUDE_MAX_CHARS, MAX_CHARS, extract_accounts
+from .llm.models import CLAUDE_BACKENDS
 from .llm.news import SENTIMENT_SCORES
 from .progress import ProgressFn, emit
 from .public_records import (
@@ -31,6 +33,7 @@ from .public_records import (
     research_property,
     research_site_feeds,
 )
+from .questions import AskFn, Option, Question, merge_answers, put, record
 from .schema import (
     CompanyProfile,
     FinancialPeriod,
@@ -55,10 +58,16 @@ from .sources.companies_house.details import add_registry_details, add_risk_flag
 from .sources.news import DEFAULT_DAYS as DEFAULT_NEWS_DAYS
 from .sources.news import fetch_news, mentions, search_names
 from .sources.web_search import PEOPLE_AND_SOCIAL_DOMAINS, WebSearch
+from .sources.website.discovery import Discovery
 from .sources.website.extract import site_host
 from .sources.website.fetch import Crawler
 from .sources.website.parse import CrawlResult, Page
-from .sources.website.research import extract_from_material, research_website, summary_sentences
+from .sources.website.research import (
+    add_evidence,
+    extract_from_material,
+    research_website,
+    summary_sentences,
+)
 from .sources.wikipedia import fetch_wikipedia
 
 REGISTRY_DEPTHS = ("full", "basic")
@@ -94,9 +103,28 @@ class LookupResult:
     alternatives: list[SearchHit] = field(default_factory=list)  # other search matches
 
 
-def resolve_company(ch: CompaniesHouseClient, query: str,
-                    progress: ProgressFn | None = None) -> tuple[str, str, list[SearchHit]]:
-    """Turn a name or number into a company number. Returns (number, matched_by, alternatives)."""
+def _which_company(query: str, hits: list[SearchHit]) -> Question | None:
+    """The question to ask when a name doesn't settle which company is meant: anything but one
+    active company of exactly that name at the top of the list."""
+    wanted = registered_phrase(query)
+    same = [h for h in hits if registered_phrase(h.title) == wanted]
+    if len(hits) < 2 or (same == hits[:1] and (same[0].status or "active") == "active"):
+        return None
+    return Question(
+        id="company", text=f"Which company do you mean by \"{query}\"?",
+        why=f"Several on the register fit. If you skip this, {hits[0].title} is used.",
+        options=[Option(h.company_number, h.title,
+                        ", ".join(x for x in (h.company_number, h.status,
+                                              f"since {h.date_of_creation[:4]}" if h.date_of_creation else None,
+                                              h.address) if x))
+                 for h in hits],
+        placeholder="or type a company number")
+
+
+def resolve_company(ch: CompaniesHouseClient, query: str, progress: ProgressFn | None = None,
+                    ask: AskFn | None = None) -> tuple[str, str, list[SearchHit]]:
+    """Turn a name or number into a company number. Returns (number, matched_by, alternatives).
+    `ask` is used when the name fits several companies; otherwise the top search hit is taken."""
     emit(progress, "resolve", "started", f"Finding {query!r}")
     number = normalise_company_number(query)
     if number is not None:
@@ -107,9 +135,91 @@ def resolve_company(ch: CompaniesHouseClient, query: str,
         emit(progress, "resolve", "failed", "No match")
         raise NotFoundError(f"No Companies House match for {query!r}.")
     top = hits[0]
+    question = _which_company(query, hits) if ask else None
+    if question is not None and (answer := put(ask, question)) is not None:
+        chosen = next((h for h in hits if h.company_number == answer), None)
+        typed = normalise_company_number(answer)
+        if chosen is None and typed is not None:
+            emit(progress, "resolve", "done", typed, company_number=typed, matched_by="number")
+            return typed, "number", []
+        if chosen is not None:
+            hits = [chosen] + [h for h in hits if h is not chosen]
+            top = chosen
     emit(progress, "resolve", "done", f"{top.title} ({top.company_number})",
          company_number=top.company_number, name=top.title, matched_by="search")
     return top.company_number, "search", hits[1:]
+
+
+_WEB_ADDRESS = re.compile(r"^(https?://)?([a-z0-9-]+\.)+[a-z]{2,}(/\S*)?$", re.I)
+NO_WEBSITE = "It has no website"
+
+
+def _confirm_site(profile: CompanyProfile, ask: AskFn | None) -> Callable[[Discovery], Discovery]:
+    """Settle a website that wasn't found, or that only looks right, with the user: from their
+    earlier answer if there is one, else by asking."""
+
+    def from_answer(answer: str, found: Discovery) -> Discovery | None:
+        if answer == NO_WEBSITE:
+            return Discovery(url=None, via=None, confidence=None,
+                             notes=["you said this company has no website"])
+        if not _WEB_ADDRESS.match(answer):
+            found.notes.append("the website you typed wasn't a web address, so it was left out")
+            return None
+        url = answer if answer.lower().startswith(("http://", "https://")) else f"https://{answer}"
+        return Discovery(url=url, via="user", confidence="high", reasons=["confirmed by you"])
+
+    def confirm(found: Discovery) -> Discovery:
+        if found.confidence == "high":
+            return found
+        earlier = next((a for a in profile.answers if a.id == "website"), None)
+        if earlier is not None:
+            return from_answer(earlier.answer, found) or found
+        name = profile.identity.name
+        if found.url:
+            question = Question(
+                id="website", text=f"Is {found.url} the website of {name}?",
+                why="Its name matches but nothing on it proves it. If you skip this, it is used anyway.",
+                options=[Option(found.url, "Yes, that's it"), Option(NO_WEBSITE, NO_WEBSITE)],
+                placeholder="or type the right address")
+        else:
+            question = Question(
+                id="website", text=f"What is the website of {name}?",
+                why="None could be found. If you skip this, the lookup goes on without one.",
+                options=[Option(NO_WEBSITE, NO_WEBSITE)], placeholder="for example acme.co.uk")
+        answer = put(ask, question)
+        settled = from_answer(answer, found) if answer else None
+        if settled is None:
+            return found
+        kept = record(question, answer or "")
+        kept.answer = settled.url or NO_WEBSITE  # the address itself, so a recheck can use it
+        profile.answers = merge_answers(profile.answers, [kept])
+        return settled
+
+    return confirm
+
+
+def _answers_material(profile: CompanyProfile) -> list[Page]:
+    """What the user has said about the company, for the model to read with everything else."""
+    said = [a for a in profile.answers if a.id != "website"]
+    if not said:
+        return []
+    return [Page(url="answers from the user", kind="user", status_code=200,
+                 title="What the user of this database says about the company",
+                 text="\n".join(f"{a.question}\n{a.answer}" for a in said))]
+
+
+def ask_open_questions(profile: CompanyProfile, ask: AskFn | None) -> None:
+    """Put what the sources left unclear to the user. Unanswered ones stay in the profile."""
+    if ask is None:
+        return
+    for q in list(profile.open_questions):
+        question = Question(id=q.id, text=q.question, why=q.why,
+                            options=[Option(o, o) for o in q.options],
+                            placeholder="or answer in your own words" if q.options else "Your answer")
+        answer = put(ask, question)
+        if answer is not None:
+            profile.answers = merge_answers(profile.answers, [record(question, answer)])
+            profile.open_questions = [x for x in profile.open_questions if x.id != q.id]
 
 
 def research_company(
@@ -131,6 +241,8 @@ def research_company(
     web_search: bool | None = None,
     news_days: int | None = None,
     skip: Iterable[str] | None = None,
+    ask: AskFn | None = None,
+    load_previous: Callable[[str], CompanyProfile | None] | None = None,
     progress: ProgressFn | None = None,
     ch_client: CompaniesHouseClient | None = None,
     crawler: Crawler | None = None,
@@ -149,6 +261,9 @@ def research_company(
     refresh: re-download pages even if cached (unchanged pages still reuse LLM answers).
     skip: optional public-data sources to leave out (see OPTIONAL_SOURCES); defaults to
     INFORMANT_SKIP.
+    ask: called with a Question when the lookup can't settle something itself (see questions.py).
+    load_previous: given the company number, the profile saved last time (or None), so the user's
+    earlier answers and insights carry over.
     """
     depth = (registry or os.environ.get("INFORMANT_REGISTRY") or "full").strip().lower()
     if depth not in REGISTRY_DEPTHS:
@@ -159,7 +274,7 @@ def research_company(
     own_ch = ch_client is None
     ch = ch_client or CompaniesHouseClient(os.environ.get("COMPANIES_HOUSE_API_KEY", ""))
     try:
-        number, matched_by, alternatives = resolve_company(ch, query, progress)
+        number, matched_by, alternatives = resolve_company(ch, query, progress, ask)
         emit(progress, "companies_house", "started", "Registry data, officers and filings")
         ch_data = fetch_company(ch, number, filings_limit=filings)
         emit(progress, "companies_house", "done", ch_data.identity.name,
@@ -173,6 +288,9 @@ def research_company(
             people=ch_data.people,
             filings=ch_data.filings,
         )
+        previous = load_previous(number) if load_previous else None
+        if previous is not None:
+            profile.answers, profile.insights = previous.answers, previous.insights
         if depth == "full" and ch_data.raw is not None:
             add_registry_details(ch, profile, ch_data.raw, progress=progress,
                                  accounts_cache=AccountsCache() if caching else None)
@@ -204,6 +322,8 @@ def research_company(
         emit(progress, "web_search", "skipped",
              "Web search disabled" if web_search is False else "No TAVILY_API_KEY set")
     extra = [m for m in (wiki_material, mentions_material) if m is not None]
+
+    extra += _answers_material(profile)
 
     api_cache = PageCache(refresh=refresh) if caching else None
     if "gleif" not in skipped:
@@ -246,7 +366,8 @@ def research_company(
                              max_pages=max_pages, use_llm=llm, llm_strategy=llm_strategy,
                              llm_cache=LlmCache() if caching else None,
                              progress=progress,
-                             extra_material=extra, search=search, after_crawl=after_crawl)
+                             extra_material=extra, search=search, after_crawl=after_crawl,
+                             confirm_site=_confirm_site(profile, ask))
         finally:
             if own_crawler:
                 crawler.close()
@@ -295,6 +416,8 @@ def research_company(
                       progress=progress)
     else:
         emit(progress, "news", "skipped", "News search disabled")
+
+    ask_open_questions(profile, ask)  # last, so nothing else waits for the answers
 
     if search is not None:
         profile.web_mentions.searches_used = search.used
@@ -457,8 +580,9 @@ def research_pdf_accounts(profile: CompanyProfile, *, use_llm: bool = True, use_
 
     step(f"Reading figures from {len(doc.pages)} page(s) of the "
          + ("annual report" if doc.method == "annual_report" else "scanned filing"))
-    complete, _ = make_complete(cache=llm_cache)
-    result = extract_accounts(ident.name, doc.pages, doc.made_up, complete)
+    complete, backend = make_complete(cache=llm_cache)
+    result = extract_accounts(ident.name, doc.pages, doc.made_up, complete,
+                              max_chars=CLAUDE_MAX_CHARS if backend in CLAUDE_BACKENDS else MAX_CHARS)
 
     known = {p.period_end for p in fin.periods}
     added = 0
@@ -486,6 +610,8 @@ def research_pdf_accounts(profile: CompanyProfile, *, use_llm: bool = True, use_
     if added:
         fin.notes.append(f"{added} year(s) of figures read from {how}, pages "
                          + ", ".join(str(p.number) for p in doc.pages))
+    add_evidence(profile, result.findings, result.measures,
+                 lambda page: [Source(name="other", url=doc.url)])
     holders = {s.name.lower() for s in profile.funding.shareholders}
     for name, stake in result.shareholders:
         if name.lower() not in holders:
@@ -494,7 +620,7 @@ def research_pdf_accounts(profile: CompanyProfile, *, use_llm: bool = True, use_
             holders.add(name.lower())
     emit(progress, "accounts_pdf", "done", f"{added} year(s) of figures", method=doc.method,
          periods=added, url=doc.url)
-    return bool(added or result.principal_activities or result.shareholders)
+    return bool(added or result.principal_activities or result.shareholders or result.findings)
 
 
 def research_wikipedia(profile: CompanyProfile, *, cache: PageCache | None = None,

@@ -18,7 +18,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, PrivateAttr
 
-SCHEMA_VERSION = "0.17.0"
+SCHEMA_VERSION = "0.18.0"
 
 SourceName = Literal[
     "companies_house",
@@ -414,6 +414,44 @@ class KeyFact(Sourced):
     text: str
 
 
+class Finding(Sourced):
+    """Something particular to this company that no fixed section covers. The model names the
+    topic itself; the quote is checked word for word against the source (schema 0.18.0)."""
+
+    topic: str
+    text: str
+    why_it_matters: str | None = None
+    quote: str
+
+
+class Measure(Sourced):
+    """A figure the company gives about itself, under its own name for it ("covers served",
+    "aircraft on lease"). Not from the statutory accounts (schema 0.18.0)."""
+
+    name: str
+    value: str  # as written, with its unit
+    period: str | None = None
+    quote: str
+
+
+class UserAnswer(BaseModel):
+    """What the user said when a lookup asked (schema 0.18.0; see questions.py)."""
+
+    id: str  # "company", "website" or "detail-..."
+    question: str
+    answer: str
+    answered_at: datetime | None = None
+
+
+class OpenQuestion(BaseModel):
+    """Something the sources leave unclear and nobody has answered yet (schema 0.18.0)."""
+
+    id: str
+    question: str
+    why: str | None = None
+    options: list[str] = Field(default_factory=list)
+
+
 class Customer(Sourced):
     """An organisation named as a customer (LLM, checked against the source text), and
     its Companies House match if it's a UK company."""
@@ -744,7 +782,7 @@ class PropertyHoldings(Sourced):
 # --- generated insights (schema 0.17.0) -----------------------------------------------------
 
 InsightTopic = Literal["overview", "financials", "ownership", "relationships", "risk", "market",
-                       "public_records", "data_quality"]
+                       "public_records", "distinctive", "data_quality"]
 
 
 class Insight(BaseModel):
@@ -795,6 +833,10 @@ class CompanyProfile(BaseModel):
     news: News = Field(default_factory=News)
     history: list[Milestone] = Field(default_factory=list)  # oldest first
     key_facts: list[KeyFact] = Field(default_factory=list)
+    findings: list[Finding] = Field(default_factory=list)
+    measures: list[Measure] = Field(default_factory=list)
+    answers: list[UserAnswer] = Field(default_factory=list)
+    open_questions: list[OpenQuestion] = Field(default_factory=list)
     funding: Funding = Field(default_factory=Funding)
     web_mentions: WebMentions = Field(default_factory=WebMentions)
     customers: list[Customer] = Field(default_factory=list)

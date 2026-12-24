@@ -199,7 +199,7 @@ def test_llm_extraction_request_and_cleanup():
 
     sent = _FakeAnthropic.requests[0]
     body = sent["body"]
-    assert body["model"] == "claude-opus-5-5"
+    assert body["model"] == "claude-opus-5-6"
     assert body["fallbacks"] == "default"
     assert "server-side-fallback-2026-07-01" in sent["headers"].get("anthropic-beta", "")
     assert body["output_config"]["effort"] == "low"
@@ -226,6 +226,7 @@ def test_research_website_end_to_end(monkeypatch):
     respx.route(host="127.0.0.1").pass_through()
     server, client = _fake_server()
     monkeypatch.setenv("INFORMANT_LLM", "claude")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
     monkeypatch.setattr("informant.llm.backends.claude.anthropic.Anthropic", lambda: client)
     profile = CompanyProfile(
         query="01234567",

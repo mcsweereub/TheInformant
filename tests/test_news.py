@@ -94,17 +94,30 @@ def test_providers_merge_filter_and_dedupe(feeds):
 
 
 @respx.mock
-def test_a_failing_provider_is_skipped(feeds):
+def test_a_failing_provider_is_skipped(feeds, monkeypatch):
+    monkeypatch.setattr("informant.sources.news.time.sleep", lambda s: None)
     respx.get(GDELT_URL).respond(500)
     result = fetch_news("MONZO BANK LIMITED", "https://monzo.com")
     assert result.providers == ["bing"] and len(result.articles) == 2
-    assert any("gdelt news search failed" in n for n in result.notes)
+    # One of several providers being down isn't a failed step.
+    assert any(n.startswith("GDELT skipped this time") and "Bing News" in n for n in result.notes)
+    assert not any("failed" in n for n in result.notes)
 
 
 @respx.mock
-def test_gdelt_rate_limit_is_retried_once(feeds, monkeypatch):
+def test_no_provider_answering_is_a_failure(monkeypatch):
     monkeypatch.setattr("informant.sources.news.time.sleep", lambda s: None)
-    respx.get(GDELT_URL).mock(side_effect=[httpx.Response(429), httpx.Response(200, json=GDELT)])
+    respx.get(BING_URL).respond(503)
+    respx.get(GDELT_URL).respond(429)
+    result = fetch_news("MONZO BANK LIMITED", "https://monzo.com")
+    assert result.providers == []
+    assert any("GDELT news search failed (too many requests" in n for n in result.notes)
+
+
+@respx.mock
+def test_gdelt_rate_limit_is_retried(feeds, monkeypatch):
+    monkeypatch.setattr("informant.sources.news.time.sleep", lambda s: None)
+    respx.get(GDELT_URL).mock(side_effect=[httpx.Response(429), httpx.ReadTimeout("slow"), httpx.Response(200, json=GDELT)])
     result = fetch_news("MONZO BANK LIMITED", "https://monzo.com")
     assert "gdelt" in result.providers
 

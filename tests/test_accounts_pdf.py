@@ -7,10 +7,13 @@ import httpx
 import respx
 
 from informant.llm.accounts import (
+    ExtractedYear,
     FactsExtraction,
     FiguresExtraction,
+    currency_code,
     extract_accounts,
     figure_in_text,
+    own_scale,
     parse_date,
     parse_figure,
 )
@@ -73,6 +76,31 @@ def test_parse_figure_and_grounding():
     assert parse_figure("£1,000") == 1000 and parse_figure("") is None and parse_figure("-") is None
     compact = "Revenue2,148.72,014.4".replace(",", "")
     assert figure_in_text("2,148.7", compact) and not figure_in_text("2,149.7", compact)
+
+
+def test_figures_written_other_ways():
+    assert parse_figure("1,234 (note 5)") == 1234 and parse_figure("(1,234)") == -1234
+    assert parse_figure("1 509.9") == 1509.9 and parse_figure("1.509.900,50") == 1509900.5
+    assert parse_figure("nil") == 0 and parse_figure("£(2.4)m") == -2.4 and parse_figure("500-") == -500
+    assert parse_figure("2024-25") == 2024  # a range isn't a negative
+    assert own_scale("£1.5m") == 1_000_000 and own_scale("3bn") == 1_000_000_000
+    assert own_scale("1,509.9") is None
+    assert currency_code("£") == "GBP" and currency_code("eur") == "EUR" and currency_code("") == "GBP"
+    assert figure_in_text("nil", "Turnoverniltax") and not figure_in_text("nil", "Turnover5")
+
+
+def test_units_written_other_ways():
+    def unit(text):
+        return ExtractedYear(**year(unit=text)).unit
+    assert unit("£'000") == "thousands" and unit("£m") == "millions" and unit("Millions") == "millions"
+    assert unit("£000,000") == "millions" and unit("£bn") == "billions" and unit("£") == "units"
+
+
+def test_dates_written_other_ways():
+    d = date(2025, 12, 31)
+    for text in ("31st December 2025", "December 31, 2025", "31/12/2025", "31.12.25", "52 weeks to 31 Dec 2025"):
+        assert parse_date(text, None) == d, text
+    assert parse_date("31/02/2025", None) is None
 
 
 def test_parse_date():

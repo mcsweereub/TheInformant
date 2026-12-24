@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from dataclasses import asdict
 from datetime import UTC
 from pathlib import Path
@@ -33,6 +34,7 @@ from .common import (
     _progress,
     _run,
     app,
+    ask_in_terminal,
     err,
     out,
     print_json,
@@ -40,6 +42,7 @@ from .common import (
 from .render import (
     _print_changes,
     _print_customers,
+    _print_findings,
     _print_history_and_funding,
     _print_mentions,
     _print_news,
@@ -120,6 +123,10 @@ def lookup(
         0, "--with-customers", min=0,
         help="Also research up to this many of the company's matched UK customers, each saved as "
         "its own profile (or later: informant customers <number> --research)."),
+    ask: bool = typer.Option(
+        True, "--ask/--no-ask", help="Ask you when something can't be settled: which company, its "
+        "website, points its own pages leave unclear. Never asks with --json, or when nobody is at "
+        "the terminal."),
     json_mode: bool = JSON_OPT,
     progress: bool = typer.Option(False, "--progress", help="Write JSON progress events to stderr."),
 ) -> None:
@@ -142,8 +149,16 @@ def lookup(
                       news_days=news_days, wikipedia=wikipedia,
                       pdf_accounts=pdf_accounts, web_search=web_search, skip=skip or None)
 
+        folder = (out_file.parent if out_file is not None else out_dir or default_output_dir()).resolve()
+
+        def load_previous(number: str) -> CompanyProfile | None:
+            saved = load_saved_profile(folder, number) if folder.is_dir() else None
+            return saved[0] if saved else None
+
+        asking = ask and not json_mode and not progress and sys.stdin is not None and sys.stdin.isatty()
         with _progress(progress, json_mode) as callback:
-            result = research_company(query, progress=callback, **kwargs)
+            result = research_company(query, progress=callback, ask=ask_in_terminal if asking else None,
+                                      load_previous=load_previous, **kwargs)
             emit(callback, "save", "started", "Saving profile")
             path, index_path = save_profile(result.profile, out_dir=out_dir, out_file=out_file)
             emit(callback, "save", "done", str(path), path=str(path))
@@ -187,6 +202,7 @@ def lookup(
         elif profile.identity.description:
             out.print(f"  [italic]{profile.identity.description}[/italic]", highlight=False)
         _print_history_and_funding(profile)
+        _print_findings(profile)
         _print_public_records(profile)
         _print_news(profile)
         _print_mentions(profile)

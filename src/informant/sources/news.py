@@ -38,6 +38,8 @@ GUARDIAN_URL = "https://content.guardianapis.com/search"
 FEED_MAX_AGE = timedelta(hours=6)  # how long a fetched feed is reused from the cache
 DEFAULT_DAYS = 90
 DEFAULT_LIMIT = 20
+GDELT_WAITS = (6, 12)  # seconds before each retry
+_NAMES = {"bing": "Bing News", "gdelt": "GDELT", "guardian": "The Guardian"}
 
 # Brand names that are also everyday words need a stricter (capitalised) match.
 _COMMON_WORDS = {"next", "boots", "shell", "apple", "orange", "three", "sky", "virgin", "target",
@@ -154,14 +156,19 @@ def fetch_gdelt(http: httpx.Client, cache, names: list[str], days: int) -> list[
     query = "(" + " OR ".join(f'"{n}"' for n in names) + ")" if len(names) > 1 else f'"{names[0]}"'
     params = {"query": f"{query} sourcelang:english", "mode": "artlist", "format": "json",
               "maxrecords": 50, "timespan": f"{days}d", "sort": "datedesc"}
-    try:
-        text = _get(http, cache, GDELT_URL, params)
-    except httpx.HTTPStatusError as e:
-        if e.response.status_code != 429:
-            raise
-        time.sleep(6)  # the API allows one request every 5 seconds
-        text = _get(http, cache, GDELT_URL, params)
     import json
+
+    # The API allows one request every 5 seconds for everyone sharing your address, counts
+    # slow answers against you, and has short outages: wait a little longer each time.
+    for wait in (*GDELT_WAITS, None):
+        try:
+            text = _get(http, cache, GDELT_URL, params)
+            break
+        except (httpx.HTTPStatusError, httpx.TransportError) as e:
+            busy = not isinstance(e, httpx.HTTPStatusError) or e.response.status_code in (429, 500, 502, 503, 504)
+            if wait is None or not busy:
+                raise
+            time.sleep(wait)
 
     articles = []
     for a in (json.loads(text).get("articles") or []):
@@ -206,6 +213,17 @@ def _title_key(title: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", title.lower())[:70]
 
 
+def _reason(e: Exception) -> str:
+    if isinstance(e, httpx.HTTPStatusError):
+        code = e.response.status_code
+        return "too many requests just now" if code == 429 else "its server had a problem"
+    if isinstance(e, httpx.TimeoutException):
+        return "it took too long to answer"
+    if isinstance(e, httpx.HTTPError):
+        return "it was unreachable"
+    return "its answer was unreadable"
+
+
 def fetch_news(company_name: str, website: str | None = None, *, days: int = DEFAULT_DAYS,
                limit: int = DEFAULT_LIMIT, cache=None, http: httpx.Client | None = None,
                allowed=None) -> NewsResult:
@@ -220,6 +238,7 @@ def fetch_news(company_name: str, website: str | None = None, *, days: int = DEF
     http = http or safe_client(timeout=25)
     guardian_key = os.environ.get("GUARDIAN_API_KEY", "").strip()
     found: list[Article] = []
+    failures: list[tuple[str, str]] = []
     try:
         providers = [("bing", lambda: fetch_bing(http, cache, result.names)),
                      ("gdelt", lambda: fetch_gdelt(http, cache, result.names, days))]
@@ -234,10 +253,17 @@ def fetch_news(company_name: str, website: str | None = None, *, days: int = DEF
                 found.extend(fetch())
                 result.providers.append(name)
             except (httpx.HTTPError, ET.ParseError, ValueError) as e:
-                result.notes.append(f"{name} news search failed ({type(e).__name__}); skipped")
+                failures.append((name, _reason(e)))
     finally:
         if own:
             http.close()
+
+    for name, reason in failures:
+        if result.providers:  # the others answered: worth knowing, not a failed step
+            result.notes.append(f"{_NAMES[name]} skipped this time ({reason}); news still came from "
+                                + " and ".join(_NAMES[p] for p in result.providers))
+        else:
+            result.notes.append(f"{_NAMES[name]} news search failed ({reason})")
 
     cutoff = utcnow() - timedelta(days=days)
     seen: set[str] = set()

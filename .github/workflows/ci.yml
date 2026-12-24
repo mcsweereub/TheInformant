@@ -19,7 +19,7 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           python-version: "3.12"
           enable-cache: true
@@ -34,9 +34,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           python-version: "3.12"
       - run: uv export --locked --no-hashes --no-emit-project --format requirements-txt > requirements-audit.txt
       # PyPA's auditor: checks every pinned package against the Python vulnerability database
-      - run: uvx pip-audit --requirement requirements-audit.txt --no-deps --disable-pip
+      # CVE-2026-137940: a crash in Pillow's ImageMath, which this program never uses; no fixed
+      # version is out yet (24 Dec 2026). Take the exception out once there is one.
+      - run: uvx pip-audit --requirement requirements-audit.txt --no-deps --disable-pip --ignore-vuln CVE-2026-137940

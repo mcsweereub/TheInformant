@@ -9,8 +9,10 @@ if TYPE_CHECKING:  # avoid importing the website package at runtime (import cycl
     from ..sources.website.parse import Page
 
 # Most per page in a single call: a full Wikipedia article can be 15-20k characters.
-PAGE_CHAR_LIMIT = 20_000
-TOTAL_CHAR_LIMIT = 60_000  # Claude
+# Claude reads far more than that at once, and what makes a company different is often deep in a
+# long page, so little is cut.
+PAGE_CHAR_LIMIT = 50_000
+TOTAL_CHAR_LIMIT = 200_000  # Claude: about 50k tokens
 OLLAMA_TOTAL_CHAR_LIMIT = 28_000  # ~7k tokens, leaves room in the context for prompt + output
 
 
