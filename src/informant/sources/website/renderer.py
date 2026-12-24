@@ -5,7 +5,7 @@ browser. The plain HTTP crawler can't see that content, so for those pages the
 crawler asks a real (invisible) Chromium browser, driven by Playwright, to load
 the page and hand back the finished HTML.
 
-Optional: needs the browser downloaded once with `uv run playwright install chromium`.
+Optional: needs the browser, which `uv run informant setup` downloads (components.py).
 Without it, rendering raises BrowserUnavailable and the crawler carries on as before.
 """
 
@@ -16,7 +16,7 @@ from urllib.parse import urlparse
 
 from ..httpsafe import guard_enabled, is_public_host
 
-INSTALL_HINT = "install it with: uv run playwright install chromium"
+INSTALL_HINT = "install it with: uv run informant setup"
 # Heavy resources that don't affect page text; blocking them makes rendering much faster.
 BLOCKED_RESOURCES = {"image", "media", "font"}
 

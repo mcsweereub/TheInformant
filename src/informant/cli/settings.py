@@ -10,8 +10,10 @@ from pathlib import Path
 
 import typer
 from dotenv import set_key
+from rich.markup import escape
 from rich.table import Table
 
+from .. import components
 from ..errors import ConfigError
 from ..llm import ModelOption, current_model, model_options
 from ..llm.catalogue import check_models
@@ -135,6 +137,37 @@ def model_cmd(
             out.print(f"[yellow]{w}[/yellow]")
 
     _run("model", json_mode, body)
+
+
+@app.command()
+def setup(
+    check: bool = typer.Option(False, "--check", help="Only say what's there and what's missing."),
+    json_mode: bool = JSON_OPT,
+) -> None:
+    """Download and install everything lookups use besides the Python packages. Safe to run again."""
+
+    def body() -> None:
+        errors: dict[str, str] = {}
+        if check:
+            found = components.check()
+        else:
+            found, errors = components.install_missing(
+                on_start=lambda c: None if json_mode else out.print(f"Installing {c.name}..."))
+        missing = [c for c in found if c.state == "missing"]
+        if json_mode:
+            print_json({"ok": not missing, "command": "setup",
+                        "components": [c.to_dict() | {"error": errors.get(c.id)} for c in found]})
+        else:
+            for c in found:
+                mark = {"ok": "[green]ok[/green]      ", "missing": "[red]missing[/red] "}.get(
+                    c.state, "[yellow]to do[/yellow]   ")
+                note = errors.get(c.id) or c.detail
+                out.print(f"  {mark} {c.name}: {c.purpose}" + (f" ({escape(note)})" if note else ""),
+                          soft_wrap=True)
+        if missing:
+            raise typer.Exit(ConfigError.exit_code)
+
+    _run("setup", json_mode, body)
 
 
 @app.command()

@@ -6,11 +6,18 @@ ready for a separate visualisation/categorisation program to consume.
 ## Setup
 
 ```sh
-uv sync
-cp .env.example .env   # then paste your Companies House API key into .env
-uv run playwright install chromium   # optional (~150 MB): reads JavaScript-built websites
-winget install UB-Mannheim.TesseractOCR   # optional: OCR for scanned (PDF-only) accounts
+uv sync                 # Python itself and every package, at the versions in uv.lock
+uv run informant setup  # everything else (below), and a .env for your key
 ```
+
+`setup` installs what's missing and is safe to run again; `--check` only reports. Run it after an
+update too, since each Playwright version needs its own browser build. It looks after:
+
+- **Chromium**, the windowless build: reads websites built with JavaScript.
+- **Tesseract** (through winget): OCR for scanned, PDF-only accounts. Windows may ask for permission.
+- **Claude Code** (its own installer, which keeps it up to date): the AI steps, on your Claude plan.
+
+It tells you if you still need to sign in to Claude or paste your Companies House API key into `.env`.
 
 Get a free key at https://developer.company-information.service.gov.uk/
 (register, create an application, add a **REST** API key).
