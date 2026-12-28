@@ -272,20 +272,27 @@ _SECTIONS = tuple(re.compile(rf"(?:{p}){_TAIL}", re.I) for p in (
 ))
 _NOTE_HEADING = re.compile(
     r"((analysis\s+of\s+)?(group\s+)?(turnover|revenue)(\s+(and|&)\s+(segment(al)?\s+\w+|"
-    r"(operating\s+)?(profit|loss)\b.*))?|"
+    r"(operating\s+)?(profit|loss)\b.*|operating\s+costs))?|"
     r"(turnover|revenue)\s+from\s+contracts\s+with\s+customers|disaggregation\s+of\s+revenue(\s+from\s+contracts\s+with\s+customers)?|"
     r"segment(al)?\s+(analysis|information|reporting)|(operating|business)\s+segments)"
-    r"(\s*\(continued\))?[\s_.]*", re.I)  # OCR leaves specks after a heading
+    r"(\s*\(?cont\w*\)?)?[\s_.]*", re.I)  # OCR leaves specks after a heading
 _APPROVAL = re.compile(r"approved\b.{0,60}?\bby\s+(the\s+)?(board|directors)\b|\bapproved\s+by\s+and\s+signed\b",
                        re.I | re.S)
 _SIGNED = re.compile(r"signed\b.{0,40}?\bon\s+(its|their|the\s+board[^\n]{0,10}?)\s*behalf|by\s+order\s+of\s+the\s+board|"
                      r"signed\s+on\s+behalf\s+of\s+the\s+(board|directors)", re.I | re.S)
 _AMOUNT = re.compile(r"\d{1,3}(,\d{3})+|\b\d+\.\d\b")
 _SECTION_NUMBER = re.compile(r"^\s*\d{1,2}(\.\d{1,2})+\.?\s+(?=[A-Za-z])")  # "2.6 Cost of sales"
+# A note heading's number, including a "1." that OCR read as a letter ("L.Revenue").
+_NOTE_NUMBER = re.compile(r"^[\s|_]*(\d{1,2}(\.\d{1,2})*[.,):]?|[LlI]\s*[.,])\s*(?=[A-Za-z])")
+# Pages that reuse the note's headings without being it, told by a line near the top.
+_NOT_NOTE_PAGE = re.compile(
+    r"^[\W\d_]*(glossary|alternative\s+performance\s+measures|independent\s+auditor|"
+    r"(group\s+)?(financial\s+record|(five|5|ten|10)[\s-]+year\s+(financial\s+)?(record|summary|history|review)))",
+    re.I)
 # A note with no table that still answers the question: one business, one market, or won't say.
 _NOT_SPLIT = re.compile(
-    r"seriously\s+prejudicial|not\s+been\s+disclosed|(one|single)\s+((class\s+of\s+)?business|segment|activity|"
-    r"class)|(whole|all)\s+of\s+the\s+(company's\s+)?turnover|all\s+(the\s+)?(turnover|revenue)\s+(arose|arises|is)",
+    r"seriously\s+prejudicial|not\s+been\s+disclosed|"
+    r"(one|single)\s+((reportable|operating)\s+)*((class\s+of\s+)?business|segment|activity|class)|(whole|all)\s+of\s+the\s+(company's\s+)?turnover|all\s+(the\s+)?(turnover|revenue)\s+(arose|arises|is)",
     re.I)
 
 
@@ -421,26 +428,53 @@ def _has_note_below(below: list[str]) -> bool:
     return amounts >= 2 or bool(_NOT_SPLIT.search(" ".join(below)))
 
 
+def _note_heading(line: str) -> tuple[bool, bool] | None:
+    """(numbered, sure) if the line is a note heading. A bare "Revenue" or "Turnover" is not
+    sure: it also heads accounting policies and rows of tables."""
+    number = _NOTE_NUMBER.match(line)
+    rest = line[number.end():] if number else line
+    # A line starting in lower case is running text: "revenue and profit from these ..."
+    if rest.lstrip(" \t|_")[:1].islower() or _heading_at(rest, _NOTE_HEADING) is None:
+        return None
+    bare = rest.strip(" \t|_.—–-").lower() in ("turnover", "revenue")
+    return number is not None, number is not None or not bare
+
+
 def _note_pages(texts: list[str], after: int) -> list[int]:
     """Pages with the turnover or segment note: the heading, with amounts (or a refusal to
-    give them) under it, which leaves out the accounting policy of the same name."""
-    found: list[int] = []
+    give them) under it, which leaves out the accounting policy of the same name. Numbered
+    and "segment" headings are preferred to a bare "Revenue"."""
+    sure: list[int] = []
+    unsure: list[int] = []
     for i in range(after, len(texts)):
         lines = [line for line in texts[i].splitlines() if line.strip()]
-        headings = [k for k, line in enumerate(lines) if _heading_at(line, _NOTE_HEADING) is not None]
+        headings = [(k, kind) for k, line in enumerate(lines) if (kind := _note_heading(line))]
         if not headings or _is_contents(texts[i]):
             continue
         top = "\n".join(lines[:8])
         if any(_title_hit(top, TOPICS[t][0]) for t in ("income_statement", "balance_sheet")):
             continue  # "Turnover" as a line of the statement itself
-        # The table may sit under a second heading, below the policy on the same page.
-        at = next((k for k in headings if _has_note_below(lines[k + 1:k + 25])), None)
-        if at is None:
+        if any(_NOT_NOTE_PAGE.search(line) for line in lines[:8]):
             continue
-        found.append(i)
-        if at > len(lines) * 2 / 3 and i + 1 < len(texts):
-            found.append(i + 1)  # the table runs overleaf
-    return sorted(set(found))[:MAX_NOTE_PAGES]
+        overleaf = texts[i + 1].splitlines() if i + 1 < len(texts) else []
+        # The table may sit under a second heading, below the policy on the same page, or be
+        # pushed to the next page by the text that introduces it.
+        for k, (numbered, is_sure) in headings:
+            here = _has_note_below(lines[k + 1:])
+            if not here and not (numbered and _has_note_below(lines[k + 1:] + overleaf)):
+                continue
+            pages = sure if is_sure else unsure
+            pages.append(i)
+            if overleaf and (not here or k > len(lines) * 2 / 3):
+                pages.append(i + 1)  # the table runs overleaf
+    if not sure:
+        return sorted(set(unsure))[:MAX_NOTE_PAGES]
+    # A table running on may be headed only by its "Revenue" row.
+    found = set(sure)
+    for i in sorted(set(unsure)):
+        if i - 1 in found:
+            found.add(i)
+    return sorted(found)[:MAX_NOTE_PAGES]
 
 
 def narrative_pages(texts: list[str]) -> tuple[list[PdfPage], list[str]]:
@@ -470,6 +504,10 @@ def narrative_pages(texts: list[str]) -> tuple[list[PdfPage], list[str]]:
     statements = _statement_page(texts)
     if statements is None:
         statements = end if end < len(texts) else 0
+    else:
+        # The first statement may be missed (no readable heading) and a later one found, past
+        # the note; after the auditor's report is early enough.
+        statements = min(statements, end)
     for i in _note_pages(texts, statements):
         chosen.setdefault(i, PdfPage(i + 1, texts[i])).topics.append("turnover_note")
     return [chosen[i] for i in sorted(chosen)], notes
