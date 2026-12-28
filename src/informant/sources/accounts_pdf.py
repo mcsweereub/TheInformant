@@ -30,6 +30,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from .companies_house.accounts import is_accounts_filing
 from .companies_house.client import CompaniesHouseClient, CompaniesHouseError
 from .companies_house.mapping import filing_document_url
 from .donations import political_statement
@@ -82,8 +83,7 @@ class AccountsDocument:
 
 def latest_accounts_filing(client: CompaniesHouseClient, number: str) -> dict | None:
     for item in client.filing_history(number, limit=12, category="accounts"):
-        if (item.get("description") or "").startswith("accounts-with") and \
-                (item.get("links") or {}).get("document_metadata"):
+        if is_accounts_filing(item):
             return item
     return None
 
@@ -425,7 +425,7 @@ def get_accounts_document(client: CompaniesHouseClient, number: str, company_nam
         return AccountsDocument("ocr", filing_document_url(number, item) or meta, made_up,
                                 item.get("date"), 0, [], notes)
     try:
-        data = client.document_content(meta, PDF)
+        data = client.document_content(meta, PDF, max_bytes=MAX_PDF_BYTES)
     except CompaniesHouseError as e:
         notes.append(f"the filed accounts PDF couldn't be downloaded: {e}")
         return AccountsDocument("ocr", meta, made_up, item.get("date"), 0, [], notes)

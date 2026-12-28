@@ -28,12 +28,19 @@ def _print_registry(profile: CompanyProfile) -> None:
         table = Table("Year end", "Turnover", "Profit", "Net assets", "Cash", "Employees",
                       "Read from", title="Filed accounts")
         sources = {"ixbrl": "tagged filing", "annual_report": "annual report", "ocr": "OCR of scan"}
-        for p in fin.periods[:4]:
-            table.add_row(str(p.period_end), _money(p.turnover), _money(p.profit_loss),
-                          _money(p.net_assets), _money(p.cash),
-                          str(p.employees) if p.employees is not None else "n/a",
-                          sources.get(p.method or "", ""))
+        for p in fin.periods[:11]:
+            def cell(name: str, p=p) -> str:
+                value = getattr(p, name)
+                if value is None:
+                    return "n/a"
+                text = str(value) if name == "employees" else _money(value)
+                return text + ("?" if name in p.unverified else "")
+
+            table.add_row(str(p.period_end), cell("turnover"), cell("profit_loss"), cell("net_assets"),
+                          cell("cash"), cell("employees"), sources.get(p.method or "", ""))
         out.print(table)
+        if any(p.unverified for p in fin.periods[:11]):
+            out.print("  [dim]? = read from a PDF and not verified: check it against the accounts[/dim]")
     for label, value in (("Activities", fin.principal_activities), ("Auditor", fin.auditor),
                          ("Ultimate controlling party", fin.ultimate_controlling_party)):
         if value:

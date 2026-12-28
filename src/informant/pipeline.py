@@ -14,6 +14,7 @@ import os
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from functools import partial
 
 from .cache import AccountsCache, LlmCache, PageCache, cache_enabled
 from .errors import ConfigError, InformantError, NotFoundError
@@ -45,18 +46,21 @@ from .schema import (
     WebMention,
     WebMentions,
 )
-from .sources.accounts_pdf import get_accounts_document
+from .sources.accounts_pdf import get_accounts_document, tesseract_path
 from .sources.companies_house import (
     CompaniesHouseClient,
     SearchHit,
     fetch_company,
     normalise_company_number,
 )
+from .sources.companies_house.accounts import PERIOD_FIGURES, merge_period
+from .sources.companies_house.client import MAX_SCAN_BYTES
 from .sources.companies_house.customers import resolve_customers
 from .sources.companies_house.details import STAGE as REGISTRY_STAGE
 from .sources.companies_house.details import add_registry_details, add_risk_flags
 from .sources.news import DEFAULT_DAYS as DEFAULT_NEWS_DAYS
 from .sources.news import fetch_news, mentions, search_names
+from .sources.scan_backfill import Filing, backfill
 from .sources.web_search import PEOPLE_AND_SOCIAL_DOMAINS, WebSearch
 from .sources.website.discovery import Discovery
 from .sources.website.extract import site_host
@@ -394,6 +398,10 @@ def research_company(
     if pdf_accounts is None:
         pdf_accounts = os.environ.get("INFORMANT_PDF_ACCOUNTS", "on").strip().lower() not in _OFF
     if pdf_accounts and depth == "full":
+        # Rules and OCR only: every scanned filing, so it runs even without an LLM.
+        if research_scanned_accounts(profile, accounts_cache=AccountsCache() if caching else None,
+                                     progress=progress):
+            add_risk_flags(profile, ch_data.raw)
         if research_pdf_accounts(profile, use_llm=llm, use_web=web,
                                  page_cache=PageCache(refresh=refresh) if caching else None,
                                  accounts_cache=AccountsCache() if caching else None,
@@ -401,6 +409,7 @@ def research_company(
                                  search=search):
             add_risk_flags(profile, ch_data.raw)  # the new figures may change the flags
     else:
+        emit(progress, "accounts_scan", "skipped", "PDF accounts reading disabled")
         emit(progress, "accounts_pdf", "skipped", "PDF accounts reading disabled")
 
     match_customers_on_register(profile, progress=progress)
@@ -536,6 +545,69 @@ def research_web_mentions(profile: CompanyProfile, search: WebSearch, *,
                 text="\n".join(lines))
 
 
+# Banks and insurers have no turnover line, and their cash rows mean something else.
+_BANK_OR_INSURER_SIC = {"64191", "65110", "65120", "65201", "65202"}
+MAX_SCAN_NOTES = 6
+
+
+def research_scanned_accounts(profile: CompanyProfile, *, accounts_cache=None,
+                              progress: ProgressFn | None = None) -> bool:
+    """Read the headline figures of every scanned (PDF-only) accounts filing with OCR and
+    table rules (no LLM), and merge them into the financials. Returns True if anything was added."""
+    fin = profile.financials
+    stage = "accounts_scan"
+    if not fin._scanned:
+        emit(progress, stage, "skipped", "No scanned accounts to read")
+        return False
+    if tesseract_path() is None:
+        fin.notes.append("scanned accounts weren't read: Tesseract (OCR) isn't installed "
+                         "(run `informant setup`)")
+        emit(progress, stage, "failed", "Tesseract isn't installed")
+        return False
+    emit(progress, stage, "started", f"Reading {len(fin._scanned)} scanned accounts filing(s)")
+
+    def step(message: str) -> None:
+        emit(progress, stage, "progress", message)
+
+    skip = frozenset()
+    if any(s.code in _BANK_OR_INSURER_SIC for s in profile.classification.sic_codes):
+        skip = frozenset({"turnover", "cash"})
+    try:
+        with CompaniesHouseClient(os.environ.get("COMPANIES_HOUSE_API_KEY", "")) as ch:
+            filings = [Filing(f.made_up, f.filed_on, f.url, f.meta_url,
+                              partial(ch.document_content, f.meta_url, "application/pdf",
+                                      max_bytes=MAX_SCAN_BYTES))
+                       for f in fin._scanned]
+            periods, notes = backfill(filings, cache=accounts_cache, progress=step, skip=skip)
+    except InformantError as e:
+        fin.notes.append(f"scanned accounts could not be read: {e}")
+        emit(progress, stage, "failed", str(e))
+        return False
+
+    added = 0
+    doubtful = 0
+    for raw in periods:
+        notes += raw.pop("notes", [])
+        raw.pop("pages", None)
+        try:
+            period = FinancialPeriod(**raw, method="ocr")
+        except ValueError:
+            continue
+        added += merge_period(fin.periods, period)
+        doubtful += len(period.unverified)
+    if len(notes) > MAX_SCAN_NOTES:
+        notes = notes[:MAX_SCAN_NOTES] + [f"and {len(notes) - MAX_SCAN_NOTES} more notes on the scans"]
+    if added:
+        fin.notes = [n for n in fin.notes if "PDF only" not in n]
+        notes.insert(0, f"{added} year(s) of figures read by OCR from scanned accounts; "
+                        f"{doubtful} figure(s) couldn't be checked and are marked unverified")
+    else:
+        notes.insert(0, "no figures could be read from the scanned accounts")
+    fin.notes.extend(notes)
+    emit(progress, stage, "done", f"{added} year(s) of figures", periods=added, unverified=doubtful)
+    return bool(added)
+
+
 def research_pdf_accounts(profile: CompanyProfile, *, use_llm: bool = True, use_web: bool = True,
                           page_cache: PageCache | None = None, accounts_cache=None,
                           llm_cache: LlmCache | None = None,
@@ -584,18 +656,16 @@ def research_pdf_accounts(profile: CompanyProfile, *, use_llm: bool = True, use_
     result = extract_accounts(ident.name, doc.pages, doc.made_up, complete,
                               max_chars=CLAUDE_MAX_CHARS if backend in CLAUDE_BACKENDS else MAX_CHARS)
 
-    known = {p.period_end for p in fin.periods}
     added = 0
     for raw in result.periods:
         try:
             period = FinancialPeriod(**raw, filed_on=doc.filed_on, source_url=doc.url, method=doc.method)
         except ValueError:
             continue
-        if period.period_end not in known:  # exact iXBRL figures always win
-            fin.periods.append(period)
-            known.add(period.period_end)
-            added += 1
-    fin.periods.sort(key=lambda p: p.period_end, reverse=True)
+        # The model can take the wrong row or column, so nothing it reads is verified. Exact
+        # and checked figures stay; the company's text PDF beats an unverified OCR reading.
+        period.unverified = [n for n in PERIOD_FIGURES if getattr(period, n) is not None]
+        added += merge_period(fin.periods, period, replace_unverified=doc.method == "annual_report")
     fin.principal_activities = fin.principal_activities or result.principal_activities
     fin.auditor = fin.auditor or result.auditor
     fin.ultimate_controlling_party = fin.ultimate_controlling_party or result.ultimate_controlling_party
@@ -604,11 +674,11 @@ def research_pdf_accounts(profile: CompanyProfile, *, use_llm: bool = True, use_
     if doc.political_statement and not pd.accounts_statement:
         pd.accounts_statement, pd.accounts_statement_url = doc.political_statement, doc.url
     how = ("the company's annual report" if doc.method == "annual_report"
-           else "an OCR of the scanned filing (check important figures against the document)")
+           else "an OCR of the scanned filing")
     fin.notes = [n for n in fin.notes if "PDF only" not in n]
     fin.notes.extend(doc.notes + result.notes)
     if added:
-        fin.notes.append(f"{added} year(s) of figures read from {how}, pages "
+        fin.notes.append(f"figures for {added} year(s) added (unverified) by the LLM from {how}, pages "
                          + ", ".join(str(p.number) for p in doc.pages))
     add_evidence(profile, result.findings, result.measures,
                  lambda page: [Source(name="other", url=doc.url)])

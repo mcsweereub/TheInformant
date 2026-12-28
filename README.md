@@ -7,6 +7,7 @@ ready for a separate visualisation/categorisation program to consume.
 
 ```sh
 uv sync                 # Python itself and every package, at the versions in uv.lock
+uv sync --extra scan    # optional: a second OCR engine, so fewer scanned figures stay unverified
 uv run informant setup  # everything else (below), and a .env for your key
 ```
 
@@ -70,24 +71,11 @@ All of this is exact registry data: no LLM, no scraping, about 4 seconds per com
 
 - **Core**: name, status, SIC codes, registered office, officers, persons with
   significant control, recent filings, whether accounts are overdue.
-- **Filed accounts** (`financials`): turnover, profit, net assets, cash and employees
-  for the last 3-4 years, read from the figures tagged in the filed accounts (iXBRL).
-  Small companies often file no profit and loss account, so turnover may be absent.
-- **PDF-only accounts** (large companies, groups, banks): Companies House stores these
-  as scanned images. The tool then reads the figures (turnover, profits, total and net
-  assets, cash, employees), principal activities, auditor, ultimate controlling party and
-  substantial shareholders from either:
-  1. the company's own annual report, a text PDF found through its website, investor
-     or corporate site, sitemap or Wikipedia references, and accepted only if it names
-     the company and the exact year-end date; or
-  2. an OCR of the filed scan (needs Tesseract): a quick pass over every page finds the
-     statements, which are then read at full detail.
-
-  The LLM copies figures exactly as printed; code converts the units and drops any
-  figure that doesn't appear on the pages. Each year records how it was read
-  (`method`: `ixbrl`, `annual_report` or `ocr`); OCR can misread a digit, so check
-  important OCR figures against the document. A large report takes a few minutes to
-  find and read (Monzo's is 59 MB), plus two LLM calls. `--no-pdf-accounts` skips it.
+- **Filed accounts** (`financials`): turnover, profit, net assets, cash and employees,
+  read from the figures tagged in the filed accounts (iXBRL), from up to 10 filings (about
+  11 years). Small companies often file no profit and loss account, so turnover may be absent.
+- **Scanned accounts** (large companies, groups, banks): Companies House stores these as
+  images. See [Scanned accounts](#scanned-accounts) below.
 - **Share capital** (`capital`): allotments, buybacks and cancellations. An allotment
   means new shares were issued, usually a funding round or a share scheme.
 - **Charges** (`charges`): mortgages and other security, with the lenders' names and
@@ -103,6 +91,45 @@ All of this is exact registry data: no LLM, no scraping, about 4 seconds per com
   A flag is a prompt to look closer, not a verdict.
 
 `--registry basic` keeps just the core (and the flags that need only the core).
+
+## Scanned accounts
+
+Large companies file accounts that Companies House keeps only as scanned pages. Two steps read
+them, and `--no-pdf-accounts` skips both.
+
+**1. Every scanned filing, by OCR and table rules** (`accounts_scan`; needs Tesseract, no LLM).
+Up to 10 filings are read, giving about 11 years of turnover, operating profit, profit before
+and after tax, net assets and cash. Amended accounts replace the originals. A quick pass over
+every page finds the statements, which are then read at full detail. Banks and insurers (by SIC
+code) get no turnover or cash from this step.
+
+A figure counts as **verified** only if something confirms it: it adds up with the rows around
+it, the next year's accounts print the same figure as their comparative, or two different OCR
+engines agree (the second engine needs `uv sync --extra scan`, and re-reads only the filings
+behind a doubtful figure). Where the next year's accounts restate a figure, theirs is used and
+a note says so.
+
+**2. The newest accounts, by an LLM** (`accounts_pdf`): principal activities, employees,
+auditor, ultimate controlling party, substantial shareholders, and any figure step 1 left
+empty. The text comes from the company's own annual report (a text PDF found through its
+website, investor or corporate site, sitemap or Wikipedia references, accepted only if it names
+the company and the exact year-end date), or else from an OCR of the filed scan. The LLM copies
+figures as printed; code converts the units and drops any figure that isn't on the pages. It can
+still take the wrong row or column, so **its figures are always unverified**.
+
+**Unverified figures** are listed by name in each period's `unverified` list, and shown with `?`
+in the terminal. They may be wrong, so nothing acts on them: they raise no risk warnings, are
+left out of change reports, and are marked as doubtful in what the insights model is given.
+"Verified" is strong evidence, not proof: check an important figure against the document
+(`source_url`). `method` says how a year was mainly read (`ixbrl`, `annual_report` or `ocr`).
+Where sources overlap, figure by figure: tagged filing, then verified OCR, then the annual
+report, then unverified OCR.
+
+Where a statement shows both "underlying" and "statutory" (or segment and "Total") columns, the
+statutory or total one is read; if it can't be told apart, the figures stay unverified.
+
+The first lookup of a large company takes about a quarter of an hour (ten filings of 100-200
+pages; measured on Wates Group); readings are cached, so later lookups don't repeat them.
 
 ## How the website stage works
 
@@ -504,7 +531,7 @@ informant --env-file C:/path/informant.env lookup ...   # use a different settin
 **Progress.** With `--progress`, each step writes one JSON line to stderr:
 `{"event": "progress", "stage": "crawl", "status": "done", "message": "5 pages read", "data": {...}, "ts": "..."}`.
 Stages, in order: `resolve`, `companies_house`, `registry_details`, `wikipedia`,
-`website_discovery`, `crawl`, `extract`, `llm`, `news`, `save`. Status is `started`, `done`,
+`website_discovery`, `crawl`, `extract`, `llm`, `accounts_scan`, `accounts_pdf`, `news`, `save`. Status is `started`, `done`,
 `skipped` or `failed`. `registry_details` also sends `progress` events naming each
 step ("Reading filed accounts", "Tracing ownership"...).
 During staged extraction, the `llm` stage also sends `progress` events with

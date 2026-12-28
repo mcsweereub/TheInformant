@@ -18,7 +18,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
-from .schema import CompanyProfile
+from .schema import CompanyProfile, FinancialPeriod
 
 Kind = Literal["added", "removed", "changed"]
 
@@ -47,6 +47,15 @@ def _money(v: float | None) -> str:
     if v >= 1_000_000:
         return f"{sign}£{v / 1_000_000:.2f}m"
     return f"{sign}£{v / 1_000:.0f}k" if v >= 1_000 else f"{sign}£{v:.0f}"
+
+
+def _trusted(profile: CompanyProfile, period: FinancialPeriod) -> FinancialPeriod:
+    """The figures of a saved period that can be relied on. Before schema 0.19, figures read
+    from PDFs had no check and weren't marked."""
+    old_schema = tuple(int(x) for x in profile.schema_version.split(".")[:2]) < (0, 19)
+    if old_schema and period.method in ("ocr", "annual_report"):
+        return FinancialPeriod(period_end=period.period_end)
+    return period.verified()
 
 
 class _Differ:
@@ -136,8 +145,9 @@ def compare(old: CompanyProfile, new: CompanyProfile) -> Comparison:
 
     # --- registry depth --------------------------------------------------------------------
     if d.checked("financials", lambda p: p.financials.sources):
-        old_periods = {p.period_end: p for p in old.financials.periods}
-        for period in new.financials.periods:
+        # Unverified figures are left out on both sides: a misread isn't a restatement.
+        old_periods = {p.period_end: _trusted(old, p) for p in old.financials.periods}
+        for period in [p.verified() for p in new.financials.periods]:
             before = old_periods.get(period.period_end)
             if before is None:
                 d.add("financials", "added", f"accounts for {period.period_end}: turnover "

@@ -1,0 +1,322 @@
+"""Read every scanned filing of a company and turn them into one row of figures per year,
+each figure marked verified or not.
+
+The decision rules mirror what was measured (../bench/run.py, combo.py), plus the cross-year
+check, which the bench only scored in evaluate.py and never applied to its output.
+No LLM is involved.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from datetime import date
+
+from .scan_ocr import (
+    RAPID_WIDTH,
+    ScanPdf,
+    Word,
+    find_pages,
+    rapid_available,
+    rapid_words,
+    resize_width,
+    tesseract_words,
+    words_with_inverted_boxes,
+)
+from .scan_table import figures_from, parse_number, parse_table, pick
+
+VERSION = 1  # bump when the reading rules change, so cached readings are redone
+WANTED = {"pl": ("turnover", "profit_before_tax"), "bs": ("net_assets", "cash"), "cf": ()}
+SCHEMA_FIELD = {"profit_after_tax": "profit_loss"}
+# psm 4 and 6 share a recogniser: their agreeing proves nothing. Order = order of preference.
+ENGINES = ("tess4", "tess6", "rapid")
+
+
+@dataclass
+class Filing:
+    made_up: date
+    filed_on: str | None
+    url: str  # public page for the source link
+    key: str  # document metadata URL, for the cache
+    load: Callable[[], bytes]  # downloads the PDF
+
+
+# --- reading one filing with one engine ---------------------------------------------------------
+
+
+def currency_of(words: list[Word]) -> str:
+    """The rules don't convert currencies, so at least don't call euros or dollars pounds."""
+    tokens = [w.text for w in words]
+    if any("£" in t for t in tokens):
+        return "GBP"
+    for code, pattern in (("EUR", r"€[’'`]?(000|m)?"), ("USD", r"(US)?\$[’'`]?(000|m)?")):
+        if any(re.fullmatch(pattern, t) for t in tokens):
+            return code
+    return "GBP"
+
+
+def _table(pdf: ScanPdf, number: int, engine: str, wanted: tuple[str, ...]):
+    img = pdf.image(number)
+    if img is None:
+        return None, []
+    if engine == "rapid":
+        img = resize_width(img, RAPID_WIDTH)
+        words = rapid_words(img)
+        return parse_table(words, img.width, img.height), words
+    psm = 4 if engine == "tess4" else 6
+    words = tesseract_words(img, psm)
+    table = parse_table(words, img.width, img.height)
+    # White-on-black boxes hide units and column headings ("Statutory"), so where a page
+    # has them, read inside them too.
+    more = words_with_inverted_boxes(img, psm)
+    if more is not None:
+        second = parse_table(more, img.width, img.height)
+        if second is not None and (table is None or not wanted or any(pick(second, f) for f in wanted)):
+            return second, more
+    return table, words
+
+
+def read_filing(pdf: ScanPdf, pages: dict[str, list[int]], engine: str) -> dict:
+    """{"currency": "GBP", "readings": {"turnover/cur": {...}, ...}}"""
+    tables, page_of, seen = {}, {}, []
+    for statement in ("pl", "bs", "cf"):
+        for number in pages.get(statement, [])[:2]:
+            table, words = _table(pdf, number, engine, WANTED[statement])
+            if table is None:
+                continue
+            good = not WANTED[statement] or any(pick(table, f) for f in WANTED[statement])
+            if statement not in tables or good:
+                tables[statement], page_of[statement] = table, number + 1
+            if good:
+                seen.extend(words)
+                break
+    readings = {}
+    statement_of = {"turnover": "pl", "operating_profit": "pl", "profit_before_tax": "pl",
+                    "profit_after_tax": "pl", "net_assets": "bs", "cash": "bs"}
+    for (name, slot), f in figures_from(tables).items():
+        value = f.value if f.value is not None and f.value == f.value else None  # NaN: no unit
+        readings[f"{name}/{slot}"] = {"value": value, "raw": f.raw, "checks": f.checks,
+                                      "failed": f.failed, "page": page_of.get(statement_of[name]),
+                                      "unsure": f.unsure}
+    return {"currency": currency_of(seen), "readings": readings}
+
+
+# --- choosing between engines and between filings ----------------------------------------------
+
+
+def same(a: float | None, b: float | None) -> bool:
+    return a is not None and b is not None and abs(a - b) <= 1e-6 * abs(b) + 1
+
+
+def digits(reading: dict) -> str:
+    return "".join(ch for ch in str(reading.get("raw", "")) if ch.isdigit())
+
+
+def printed_step(reading: dict) -> float:
+    """What one unit of the last printed digit is worth: 100,000 for "31.4" in £m."""
+    parsed = parse_number(str(reading.get("raw", "")).rstrip("~"))
+    if not parsed or not parsed[0] or not reading["value"]:
+        return 0.0
+    return abs(reading["value"] / parsed[0]) * 10 ** -parsed[1]
+
+
+def agree(a: dict, b: dict) -> bool:
+    """The same figure, allowing for one being printed more coarsely (£m against £000)."""
+    if a["value"] is None or b["value"] is None:
+        return False
+    return same(a["value"], b["value"]) or \
+        abs(a["value"] - b["value"]) <= 0.5 * max(printed_step(a), printed_step(b))
+
+
+def passed(reading: dict | None) -> bool:
+    return bool(reading and reading["value"] is not None and reading["checks"] and not reading["failed"]
+                and not reading.get("unsure"))
+
+
+def merge_engines(by_engine: dict[str, dict]) -> dict:
+    """One filing's readings from several engines, {engine: reading}, for one figure."""
+    ordered = [(e, by_engine[e]) for e in ENGINES if e in by_engine]
+    values = [(e, r) for e, r in ordered if r["value"] is not None]
+    if not values:
+        return ordered[0][1]
+    # Arithmetic cannot see a wrong unit (all rows scale alike).
+    if any(len({r["value"] for _, r in values if digits(r) == digits(o)}) > 1 for _, o in values):
+        return {**values[0][1], "checks": [], "failed": ["the engines disagree on the unit"]}
+    good = [r for _, r in values if passed(r)]
+    if good:
+        # Checks can pass on a misread or the wrong column: take the value most of them share.
+        support = [sum(same(r["value"], o["value"]) for o in good) for r in good]
+        best = good[support.index(max(support))]
+        if any(not same(r["value"], best["value"]) and s == max(support)
+               for r, s in zip(good, support, strict=True)):
+            return {**best, "checks": [], "failed": ["the engines disagree"]}
+        return best
+    for i, (e1, r1) in enumerate(values):
+        for e2, r2 in values[i + 1:]:
+            if {e1[:4], e2[:4]} == {"tess", "rapi"} and same(r1["value"], r2["value"]):
+                return {**r1, "checks": ["two different OCR engines agree"], "failed": []}
+    return values[0][1]
+
+
+def borrow_units(filings: list[dict]) -> None:
+    """`filings` newest first. A page whose unit couldn't be read (shaded header) takes the
+    scale from a neighbouring filing that prints the same digits for the same year."""
+    for i, filing in enumerate(filings):
+        readings = filing["readings"]
+        scale = None
+        for key, r in readings.items():
+            parsed = parse_number(r["raw"]) if r.get("raw") else None
+            name, slot = key.split("/")
+            # my prior year is the older filing's current year, and the other way round
+            j, other = (i + 1, "cur") if slot == "prior" else (i - 1, "prior")
+            if r["value"] is not None or not parsed or not parsed[0] or not 0 <= j < len(filings):
+                continue
+            donor = filings[j]["readings"].get(f"{name}/{other}")
+            if donor and donor["value"] is not None and digits(donor) == digits(r) and len(digits(r)) >= 4:
+                scale = round(abs(donor["value"] / parsed[0]))
+                break
+        if not scale:
+            continue
+        for r in readings.values():
+            parsed = parse_number(r["raw"]) if r.get("raw") else None
+            if r["value"] is None and parsed:
+                r["value"] = parsed[0] * scale
+
+
+def year_before(d: date) -> date:
+    return d.replace(year=d.year - 1, day=28 if (d.month, d.day) == (2, 29) else d.day)
+
+
+def combine(filings: list[dict], skip: frozenset[str] = frozenset()) -> tuple[list[dict], set[int]]:
+    """`filings` newest first: {"made_up": date, "filed_on", "url", "currency", "readings"}.
+    Returns (periods newest first, indexes of filings behind an unverified figure)."""
+    cells: dict[tuple[date, str], dict] = {}
+    for i, f in enumerate(filings):
+        older = filings[i + 1] if i + 1 < len(filings) else None
+        adjacent = older is not None and 60 <= (f["made_up"] - older["made_up"]).days <= 550
+        prior_end = older["made_up"] if adjacent else year_before(f["made_up"])
+        for key, reading in f["readings"].items():
+            name, slot = key.split("/")
+            if name in skip or reading["value"] is None:
+                continue
+            end = f["made_up"] if slot == "cur" else prior_end
+            cells.setdefault((end, name), {})["own" if slot == "cur" else "later"] = (i, reading)
+
+    periods: dict[date, dict] = {}
+    doubtful: set[int] = set()
+    for (end, name), cell in cells.items():
+        own, later = cell.get("own"), cell.get("later")
+        note = None
+        if own and later and agree(own[1], later[1]):
+            # two separate scans print the same figure: keep the more precise printing
+            chosen = min((own, later), key=lambda pair: printed_step(pair[1]))
+            verified = True
+        elif own and later:
+            if passed(later[1]):
+                chosen, verified = later, True
+                note = f"{name} to {end}: the following year's accounts give a different figure; theirs is used"
+            elif passed(own[1]):
+                chosen, verified = own, True
+            else:
+                chosen, verified = own, False
+                note = f"{name} to {end}: the following year's accounts show {later[1]['value']:,.0f}"
+        else:
+            chosen = own or later
+            verified = passed(chosen[1])
+        verified = verified and not chosen[1].get("unsure")
+        source = filings[chosen[0]]
+        period = periods.setdefault(end, {"period_end": end.isoformat(), "currency": source["currency"],
+                                          "source_url": source["url"], "filed_on": source["filed_on"],
+                                          "unverified": [], "notes": [], "pages": set()})
+        field = SCHEMA_FIELD.get(name, name)
+        period[field] = chosen[1]["value"]
+        if chosen[1].get("page"):
+            period["pages"].add(chosen[1]["page"])
+        if note:
+            period["notes"].append(note)
+        if not verified:
+            period["unverified"].append(field)
+            doubtful.update(pair[0] for pair in (own, later) if pair)
+    for period in periods.values():
+        period["pages"] = sorted(period["pages"])
+    # "notes" and "pages" are not FinancialPeriod fields: the caller moves them to fin.notes.
+    return [periods[d] for d in sorted(periods, reverse=True)], doubtful
+
+
+# --- the whole back-fill ------------------------------------------------------------------------
+
+
+def backfill(filings: list[Filing], *, cache=None, progress: Callable[[str], None] | None = None,
+             skip: frozenset[str] = frozenset(), workers: int | None = None) -> tuple[list[dict], list[str]]:
+    """Read all the scanned filings (newest first). `skip`: figures that don't apply, e.g.
+    {"turnover", "cash"} for banks and insurers. Returns (periods, notes)."""
+    say = progress or (lambda _: None)
+    # capped: each worker is a Tesseract process holding a full page
+    workers = workers or max(2, min(12, (os.cpu_count() or 4) - 1))
+    notes: list[str] = []
+    state: list[dict] = []  # one per filing actually read
+
+    def store(s: dict) -> None:
+        if cache is not None:
+            cache.put(f"{s['filing'].key}#scan{VERSION}", {"pages": s["pages"], "engines": s["engines"]})
+
+    def read(s: dict, engines: list[str]) -> None:
+        todo = [e for e in engines if e not in s["engines"]]
+        if not todo:
+            return
+        pdf = ScanPdf(s["filing"].load())
+        if s["pages"] is None:
+            s["pages"] = find_pages(pdf, workers)
+        if "rapid" in todo:  # RapidOCR uses all cores itself
+            s["engines"]["rapid"] = read_filing(pdf, s["pages"], "rapid")
+            todo.remove("rapid")
+        with ThreadPoolExecutor(max_workers=max(1, len(todo))) as pool:
+            for engine, result in zip(todo, pool.map(lambda e: read_filing(pdf, s["pages"], e), todo),
+                                      strict=True):
+                s["engines"][engine] = result
+        store(s)
+
+    def assemble() -> tuple[list[dict], set[int]]:
+        merged = []
+        for s in state:
+            keys = {k for result in s["engines"].values() for k in result["readings"]}
+            readings = {k: dict(merge_engines({e: r["readings"][k] for e, r in s["engines"].items()
+                                               if k in r["readings"]})) for k in keys}
+            f = s["filing"]
+            first = s["engines"].get("tess4") or next(iter(s["engines"].values()), {})
+            merged.append({"made_up": f.made_up, "filed_on": f.filed_on, "url": f.url,
+                           "currency": first.get("currency", "GBP"), "readings": readings})
+        borrow_units(merged)
+        return combine(merged, skip)
+
+    for n, filing in enumerate(filings, 1):
+        say(f"Reading scanned accounts to {filing.made_up} ({n} of {len(filings)})")
+        cached = cache.get(f"{filing.key}#scan{VERSION}") if cache is not None else None
+        s = {"filing": filing, "pages": (cached or {}).get("pages"), "engines": (cached or {}).get("engines", {})}
+        try:
+            read(s, ["tess4", "tess6"])
+        except Exception as e:  # one bad filing must not lose the other nine
+            notes.append(f"accounts to {filing.made_up} could not be read: {e}")
+            continue
+        state.append(s)
+
+    periods, doubtful = assemble()
+    # The second engine also gets a go at filings where a headline figure wasn't found at all.
+    for i, s in enumerate(state):
+        found = {key for result in s["engines"].values()
+                 for key, reading in result["readings"].items() if reading["value"] is not None}
+        if any(f"{name}/cur" not in found for names in WANTED.values() for name in names
+               if name not in skip):
+            doubtful.add(i)
+    if doubtful and rapid_available():
+        for i in sorted(doubtful):
+            say(f"Second reading of accounts to {state[i]['filing'].made_up}")
+            try:
+                read(state[i], ["rapid"])
+            except Exception as e:
+                notes.append(f"second reading of {state[i]['filing'].made_up} failed: {e}")
+        periods, _ = assemble()
+    return periods, notes

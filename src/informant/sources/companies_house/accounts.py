@@ -6,7 +6,7 @@ period it belongs to, its unit and scale. Reading those tags gives exact numbers
 with no guesswork and no LLM.
 
 Larger companies (groups, PLCs) usually file a PDF only; those figures can't be
-read this way, and the profile says so instead of guessing.
+read this way. They are listed for the scanned-accounts reader (../scan_backfill.py).
 """
 
 from __future__ import annotations
@@ -17,13 +17,13 @@ from typing import Any
 
 from bs4 import BeautifulSoup
 
-from ...schema import FinancialPeriod, Financials
+from ...schema import FinancialPeriod, Financials, ScannedFiling
 from ..donations import political_statement
 from .client import CompaniesHouseClient, CompaniesHouseError
 from .mapping import filing_document_url, source
 
 IXBRL = "application/xhtml+xml"
-MAX_FILINGS = 3  # each filing carries this year and last, so 3 filings give ~4 years
+MAX_FILINGS = 10  # each filing carries this year and last, so 10 filings give ~11 years
 
 # Which tags feed which field. Taxonomy prefixes vary between accounting packages
 # (core:, frs-core:, uk-gaap:, ifrs-full:, ns5:...), so only the name after the
@@ -156,18 +156,31 @@ def document_text(document: str | bytes) -> str:
     return BeautifulSoup(document, "html.parser").get_text(separator=chr(10))  # one line per block
 
 
-def _is_accounts_filing(item: dict) -> bool:
+def is_accounts_filing(item: dict) -> bool:
     # The accounts category also holds AA01 (change of year end) and similar forms.
-    return (item.get("description") or "").startswith("accounts-with") and bool(
+    return (item.get("description") or "").startswith(("accounts-with", "accounts-amended")) and bool(
         (item.get("links") or {}).get("document_metadata"))
+
+
+def _made_up(item: dict) -> str:
+    return str((item.get("description_values") or {}).get("made_up_date") or item.get("date"))
+
+
+def _one_per_year(filings: list[dict]) -> list[dict]:
+    """The newest filing for each year end (amended accounts replace the originals).
+    `filings` is newest first, as the register lists them."""
+    chosen: dict[str, dict] = {}
+    for item in filings:
+        chosen.setdefault(_made_up(item), item)
+    return list(chosen.values())
 
 
 def fetch_financials(client: CompaniesHouseClient, number: str, cache=None,
                      max_filings: int = MAX_FILINGS) -> Financials:
     """Read figures from the company's most recent accounts filings."""
     result = Financials(sources=[source(number, "/filing-history?category=accounts")])
-    filings = [f for f in client.filing_history(number, limit=12, category="accounts")
-               if _is_accounts_filing(f)]
+    filings = _one_per_year([f for f in client.filing_history(number, limit=30, category="accounts")
+                             if is_accounts_filing(f)])
     if not filings:
         result.notes.append("no accounts have been filed yet")
         return result
@@ -176,7 +189,7 @@ def fetch_financials(client: CompaniesHouseClient, number: str, cache=None,
     pdf_only: list[str] = []
     for item in filings[:max_filings]:
         meta_url = item["links"]["document_metadata"]
-        made_up = (item.get("description_values") or {}).get("made_up_date") or item.get("date")
+        made_up = _made_up(item)
         cached = cache.get(meta_url) if cache is not None else None
         if cached is not None and "political" not in cached:
             cached = None  # cached before statements were read: read the document once more
@@ -203,7 +216,13 @@ def fetch_financials(client: CompaniesHouseClient, number: str, cache=None,
         if result.latest_filing_format is None:
             result.latest_filing_format = "ixbrl" if periods else "pdf"
         if not periods:
-            pdf_only.append(str(made_up))
+            pdf_only.append(made_up)
+            try:
+                result._scanned.append(ScannedFiling(
+                    date.fromisoformat(made_up[:10]), item.get("date"),
+                    filing_document_url(number, item) or meta_url, meta_url))
+            except ValueError:
+                pass  # no usable year end: the figures couldn't be dated
             continue
         for raw in periods:
             try:
@@ -224,3 +243,42 @@ def fetch_financials(client: CompaniesHouseClient, number: str, cache=None,
         result.notes.append(
             "no turnover figure: small companies needn't file a profit and loss account")
     return result
+
+
+# --- combining figures from several sources --------------------------------------------------
+
+PERIOD_FIGURES = ("turnover", "gross_profit", "operating_profit", "profit_before_tax", "profit_loss",
+                  "fixed_assets", "current_assets", "debtors", "cash", "net_current_assets",
+                  "total_assets_less_current_liabilities", "net_assets", "equity", "total_assets",
+                  "employees")
+# Two sources can date the same year end a few days apart (52/53-week years).
+SAME_YEAR_DAYS = 10
+
+
+def merge_period(periods: list[FinancialPeriod], new: FinancialPeriod, *,
+                 replace_unverified: bool = False) -> bool:
+    """Add `new` to `periods` figure by figure. A figure already there stays, unless it is
+    unverified and `new` has it verified (or `replace_unverified` says the new source is
+    better). Returns True if anything changed."""
+    old = next((p for p in periods
+                if abs((p.period_end - new.period_end).days) <= SAME_YEAR_DAYS), None)
+    if old is None:
+        periods.append(new)
+        periods.sort(key=lambda p: p.period_end, reverse=True)
+        return True
+    if old.currency != new.currency:
+        return False  # never mix currencies within a year
+    changed = False
+    for name in PERIOD_FIGURES:
+        value, doubtful = getattr(new, name), name in new.unverified
+        if value is None:
+            continue
+        better = name in old.unverified and (not doubtful or replace_unverified)
+        if getattr(old, name) is None or better:
+            setattr(old, name, value)
+            changed = True
+            if name in old.unverified:
+                old.unverified.remove(name)
+            if doubtful:
+                old.unverified.append(name)
+    return changed

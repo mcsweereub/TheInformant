@@ -81,6 +81,9 @@ def _line(label: str, value: Any) -> str | None:
     return f"{label}: {value}"
 
 
+MAX_YEARS = 11  # ten filings, each with its year before
+
+
 def build_brief(p: CompanyProfile) -> str:
     """Facts from the profile as short labelled lines. Individuals appear only as roles."""
     ident, fin = p.identity, p.financials
@@ -111,11 +114,15 @@ def build_brief(p: CompanyProfile) -> str:
         out.append(_line("Unclear in its sources", [q.question for q in p.open_questions]))
     if fin.periods:
         out.append("== Accounts (newest first)")
-        for per in fin.periods[:5]:
-            figs = [f"{k} {_money(getattr(per, k))}" for k in ("turnover", "profit_loss", "net_assets", "cash", "total_assets")
+        if any(per.unverified for per in fin.periods[:MAX_YEARS]):
+            out.append("Figures marked (unverified) may be misread from a PDF: draw no conclusion from them.")
+        for per in fin.periods[:MAX_YEARS]:
+            doubt = {k: " (unverified)" for k in per.unverified}
+            figs = [f"{k} {_money(getattr(per, k))}{doubt.get(k, '')}"
+                    for k in ("turnover", "profit_loss", "net_assets", "cash", "total_assets")
                     if getattr(per, k) is not None]
             if per.employees is not None:
-                figs.append(f"employees {per.employees}")
+                figs.append(f"employees {per.employees}{doubt.get('employees', '')}")
             out.append(f"Year to {per.period_end}: " + ", ".join(figs))
     comp = p.filings.compliance
     out += [_line("Accounts type", comp.last_accounts_type), _line("Accounts overdue", comp.accounts_overdue or None),
