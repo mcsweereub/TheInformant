@@ -90,8 +90,8 @@ def test_merge_never_mixes_currencies():
 def test_scan_step_merges_figures_and_skips_turnover_for_banks(monkeypatch):
     seen = {}
 
-    def fake_backfill(filings, *, cache=None, progress=None, skip=frozenset()):
-        seen["skip"] = skip
+    def fake_backfill(filings, *, cache=None, progress=None, sector=None):
+        seen["sector"] = sector
         return ([{"period_end": "2023-12-31", "currency": "GBP", "net_assets": 7.0, "source_url": "u",
                   "filed_on": "2024-05-01", "unverified": ["net_assets"], "notes": ["a note"],
                   "pages": [3]}], [])
@@ -104,7 +104,7 @@ def test_scan_step_merges_figures_and_skips_turnover_for_banks(monkeypatch):
     p.financials._scanned = [ScannedFiling(date(2023, 12, 31), "2024-05-01", "u", f"{DOC}/a")]
 
     assert pipeline.research_scanned_accounts(p)
-    assert seen["skip"] == {"turnover", "cash"}
+    assert seen["sector"] == "bank"
     assert [(str(x.period_end), x.net_assets, x.method) for x in p.financials.periods] == [
         ("2024-12-31", 9, None), ("2023-12-31", 7.0, "ocr")]
     assert not any("PDF only" in n for n in p.financials.notes) and "a note" in p.financials.notes
@@ -132,8 +132,8 @@ def test_backfill_survives_a_bad_filing_and_reuses_its_cache(monkeypatch, tmp_pa
             self.year = int(data)
 
     monkeypatch.setattr(scan_backfill, "ScanPdf", Pdf)
-    monkeypatch.setattr(scan_backfill, "find_pages", lambda pdf, workers: {})
-    monkeypatch.setattr(scan_backfill, "read_filing", lambda pdf, pages, engine: {
+    monkeypatch.setattr(scan_backfill, "find_pages", lambda pdf, workers, sector: {})
+    monkeypatch.setattr(scan_backfill, "read_filing", lambda pdf, pages, engine, sector: {
         "currency": "GBP", "readings": {"net_assets/cur": reading(pdf.year * 1.0),
                                         "net_assets/prior": reading(pdf.year - 1.0)}})
     downloads = []

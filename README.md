@@ -74,6 +74,20 @@ All of this is exact registry data: no LLM, no scraping, about 4 seconds per com
 - **Filed accounts** (`financials`): turnover, profit, net assets, cash and employees,
   read from the figures tagged in the filed accounts (iXBRL), from up to 10 filings (about
   11 years). Small companies often file no profit and loss account, so turnover may be absent.
+- **Banks and insurers** have no turnover, so they get their own figures, and neither turnover
+  nor cash is shown. They are recognised by SIC code (bank 64191; insurer 65110, 65120, 65201,
+  65202; not insurance brokers). Profit is always statutory, never "adjusted" or "underlying".
+
+  | | Figures shown |
+  |---|---|
+  | Bank | total income (after interest paid, not gross "revenue"), profit before tax, total equity, customer deposits |
+  | Insurer | insurance revenue and/or gross premiums written, profit before tax, total equity |
+
+  The insurer's two top lines are different measures (accounting changed in 2023), so they are
+  separate fields (`insurance_revenue`, `gross_written_premiums`) and are never joined into one
+  series. Total equity is the `net_assets` field. Tagged filings have no reliable total income,
+  deposits or premium figures, so those come from the PDF readers below. Those rules haven't yet
+  been tested on real bank or insurer scans. A bank that prints no total income line shows none.
 - **Scanned accounts** (large companies, groups, banks): Companies House stores these as
   images. See [Scanned accounts](#scanned-accounts) below.
 - **Share capital** (`capital`): allotments, buybacks and cancellations. An allotment
@@ -99,9 +113,9 @@ them, and `--no-pdf-accounts` skips both.
 
 **1. Every scanned filing, by OCR and table rules** (`accounts_scan`; needs Tesseract, no LLM).
 Up to 10 filings are read, giving about 11 years of turnover, operating profit, profit before
-and after tax, net assets and cash. Amended accounts replace the originals. A quick pass over
-every page finds the statements, which are then read at full detail. Banks and insurers (by SIC
-code) get no turnover or cash from this step.
+and after tax, net assets and cash (for banks and insurers, the figures listed above instead).
+Amended accounts replace the originals. A quick pass over every page finds the statements, which
+are then read at full detail.
 
 A figure counts as **verified** only if something confirms it: it adds up with the rows around
 it, the next year's accounts print the same figure as their comparative, or two different OCR

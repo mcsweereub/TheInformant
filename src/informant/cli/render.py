@@ -5,6 +5,7 @@ from __future__ import annotations
 from rich.table import Table
 
 from ..schema import CompanyProfile
+from ..sectors import HEADLINE
 from .common import (
     out,
 )
@@ -25,8 +26,13 @@ def _money(value: float | None) -> str:
 def _print_registry(profile: CompanyProfile) -> None:
     fin, own = profile.financials, profile.ownership
     if fin.periods:
-        table = Table("Year end", "Turnover", "Profit", "Net assets", "Cash", "Employees",
-                      "Read from", title="Filed accounts")
+        columns = list(HEADLINE[profile.sector])
+        if profile.sector == "insurer":  # show whichever top line(s) the accounts give
+            columns = [(n, label) for n, label in columns
+                       if n not in ("insurance_revenue", "gross_written_premiums")
+                       or any(getattr(p, n) is not None for p in fin.periods[:11])]
+        columns.append(("employees", "Employees"))
+        table = Table("Year end", *(label for _, label in columns), "Read from", title="Filed accounts")
         sources = {"ixbrl": "tagged filing", "annual_report": "annual report", "ocr": "OCR of scan"}
         for p in fin.periods[:11]:
             def cell(name: str, p=p) -> str:
@@ -36,8 +42,8 @@ def _print_registry(profile: CompanyProfile) -> None:
                 text = str(value) if name == "employees" else _money(value)
                 return text + ("?" if name in p.unverified else "")
 
-            table.add_row(str(p.period_end), cell("turnover"), cell("profit_loss"), cell("net_assets"),
-                          cell("cash"), cell("employees"), sources.get(p.method or "", ""))
+            table.add_row(str(p.period_end), *(cell(name) for name, _ in columns),
+                          sources.get(p.method or "", ""))
         out.print(table)
         if any(p.unverified for p in fin.periods[:11]):
             out.print("  [dim]? = read from a PDF and not verified: check it against the accounts[/dim]")

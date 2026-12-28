@@ -12,13 +12,16 @@ program). Rules:
 
 from __future__ import annotations
 
+import builtins
 import datetime as dt
 from datetime import date, datetime
 from typing import Literal, NamedTuple
 
-from pydantic import BaseModel, Field, PrivateAttr
+from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
-SCHEMA_VERSION = "0.20.0"
+from .sectors import NOT_APPLICABLE, Sector, sector_of
+
+SCHEMA_VERSION = "0.21.0"
 
 SourceName = Literal[
     "companies_house",
@@ -173,6 +176,8 @@ class FinancialPeriod(BaseModel):
 
     Small companies often don't file a profit and loss account, so turnover and
     profit are frequently absent while the balance-sheet figures are present.
+    Banks and insurers have no turnover or cash here; they have their own top lines
+    (see sectors.py). All profit figures are statutory, never "adjusted" or "underlying".
     """
 
     period_end: date
@@ -180,6 +185,9 @@ class FinancialPeriod(BaseModel):
     currency: str = "GBP"
     # profit and loss
     turnover: float | None = None
+    total_income: float | None = None  # banks: income after interest paid, not gross "revenue"
+    insurance_revenue: float | None = None  # insurers reporting under IFRS 17 (from 2023)
+    gross_written_premiums: float | None = None  # insurers: a different measure from the above
     gross_profit: float | None = None
     operating_profit: float | None = None
     profit_before_tax: float | None = None
@@ -194,6 +202,7 @@ class FinancialPeriod(BaseModel):
     net_assets: float | None = None
     equity: float | None = None
     total_assets: float | None = None
+    customer_deposits: float | None = None  # banks
     employees: int | None = None  # average number during the period
     filed_on: date | None = None  # when the accounts these figures came from were filed
     source_url: str | None = None
@@ -869,6 +878,31 @@ class CompanyProfile(BaseModel):
     domain: Domain = Field(default_factory=Domain)
     property: PropertyHoldings = Field(default_factory=PropertyHoldings)
     insights: Insights = Field(default_factory=Insights)
+
+    @builtins.property  # the `property` field above hides the builtin
+    def sector(self) -> Sector | None:
+        """"bank" or "insurer" by SIC code; None for every other company."""
+        return sector_of(s.code for s in self.classification.sic_codes)
+
+    @model_validator(mode="after")
+    def drop_inapplicable_figures(self) -> CompanyProfile:
+        """Remove figures that don't apply to this kind of company, such as a bank's
+        turnover. Runs when a saved profile is loaded, and the pipeline calls it again
+        after each step that adds figures."""
+        fin = self.financials
+        drop = NOT_APPLICABLE[self.sector]
+        for period in fin.periods:
+            for name in drop:
+                setattr(period, name, None)
+            period.unverified = [n for n in period.unverified if n not in drop]
+            # Total equity is shown from net_assets; some filings only tag it as equity.
+            if self.sector and period.net_assets is None and period.equity is not None:
+                period.net_assets = period.equity
+                if "equity" in period.unverified:
+                    period.unverified.append("net_assets")
+        if self.sector:
+            fin.notes = [n for n in fin.notes if not n.startswith("no turnover figure")]
+        return self
 
     def to_json(self) -> str:
         return self.model_dump_json(indent=2)

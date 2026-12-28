@@ -83,6 +83,14 @@ def _line(label: str, value: Any) -> str | None:
 
 MAX_YEARS = 11  # ten filings, each with its year before
 
+SECTOR_NOTES = {
+    "bank": "This is a bank: it has no turnover. total_income is after interest paid; net_assets "
+            "is total equity. Profit is statutory, before tax.",
+    "insurer": "This is an insurer: it has no turnover. insurance_revenue and gross_written_premiums "
+               "are different measures: never compare one with the other or treat them as one trend. "
+               "net_assets is total equity. Profit is statutory, before tax.",
+}
+
 
 def build_brief(p: CompanyProfile) -> str:
     """Facts from the profile as short labelled lines. Individuals appear only as roles."""
@@ -116,10 +124,16 @@ def build_brief(p: CompanyProfile) -> str:
         out.append("== Accounts (newest first)")
         if any(per.unverified for per in fin.periods[:MAX_YEARS]):
             out.append("Figures marked (unverified) may be misread from a PDF: draw no conclusion from them.")
+        if p.sector:
+            out.append(SECTOR_NOTES[p.sector])
+        # net_assets is total equity; for a bank or insurer "turnover" and "cash" are always empty.
+        names = ("turnover", "total_income", "insurance_revenue", "gross_written_premiums",
+                 "profit_before_tax" if p.sector else "profit_loss", "net_assets",
+                 "customer_deposits", "cash", "total_assets")
         for per in fin.periods[:MAX_YEARS]:
             doubt = {k: " (unverified)" for k in per.unverified}
             figs = [f"{k} {_money(getattr(per, k))}{doubt.get(k, '')}"
-                    for k in ("turnover", "profit_loss", "net_assets", "cash", "total_assets")
+                    for k in names
                     if getattr(per, k) is not None]
             if per.employees is not None:
                 figs.append(f"employees {per.employees}{doubt.get('employees', '')}")

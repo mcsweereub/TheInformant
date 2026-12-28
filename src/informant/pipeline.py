@@ -546,8 +546,6 @@ def research_web_mentions(profile: CompanyProfile, search: WebSearch, *,
                 text="\n".join(lines))
 
 
-# Banks and insurers have no turnover line, and their cash rows mean something else.
-_BANK_OR_INSURER_SIC = {"64191", "65110", "65120", "65201", "65202"}
 MAX_SCAN_NOTES = 6
 
 
@@ -570,16 +568,14 @@ def research_scanned_accounts(profile: CompanyProfile, *, accounts_cache=None,
     def step(message: str) -> None:
         emit(progress, stage, "progress", message)
 
-    skip = frozenset()
-    if any(s.code in _BANK_OR_INSURER_SIC for s in profile.classification.sic_codes):
-        skip = frozenset({"turnover", "cash"})
     try:
         with CompaniesHouseClient(os.environ.get("COMPANIES_HOUSE_API_KEY", "")) as ch:
             filings = [Filing(f.made_up, f.filed_on, f.url, f.meta_url,
                               partial(ch.document_content, f.meta_url, "application/pdf",
                                       max_bytes=MAX_SCAN_BYTES))
                        for f in fin._scanned]
-            periods, notes = backfill(filings, cache=accounts_cache, progress=step, skip=skip)
+            periods, notes = backfill(filings, cache=accounts_cache, progress=step,
+                                      sector=profile.sector)
     except InformantError as e:
         fin.notes.append(f"scanned accounts could not be read: {e}")
         emit(progress, stage, "failed", str(e))
@@ -596,6 +592,7 @@ def research_scanned_accounts(profile: CompanyProfile, *, accounts_cache=None,
             continue
         added += merge_period(fin.periods, period)
         doubtful += len(period.unverified)
+    profile.drop_inapplicable_figures()
     if len(notes) > MAX_SCAN_NOTES:
         notes = notes[:MAX_SCAN_NOTES] + [f"and {len(notes) - MAX_SCAN_NOTES} more notes on the scans"]
     if added:
@@ -655,7 +652,8 @@ def research_pdf_accounts(profile: CompanyProfile, *, use_llm: bool = True, use_
          + ("annual report" if doc.method == "annual_report" else "scanned filing"))
     complete, backend = make_complete(cache=llm_cache)
     result = extract_accounts(ident.name, doc.pages, doc.made_up, complete,
-                              max_chars=CLAUDE_MAX_CHARS if backend in CLAUDE_BACKENDS else MAX_CHARS)
+                              max_chars=CLAUDE_MAX_CHARS if backend in CLAUDE_BACKENDS else MAX_CHARS,
+                              sector=profile.sector)
 
     added = 0
     for raw in result.periods:
@@ -667,6 +665,7 @@ def research_pdf_accounts(profile: CompanyProfile, *, use_llm: bool = True, use_
         # and checked figures stay; the company's text PDF beats an unverified OCR reading.
         period.unverified = [n for n in PERIOD_FIGURES if getattr(period, n) is not None]
         added += merge_period(fin.periods, period, replace_unverified=doc.method == "annual_report")
+    profile.drop_inapplicable_figures()
     fin.principal_activities = fin.principal_activities or result.principal_activities
     fin.auditor = fin.auditor or result.auditor
     fin.ultimate_controlling_party = fin.ultimate_controlling_party or result.ultimate_controlling_party
