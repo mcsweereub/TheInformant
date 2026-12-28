@@ -239,7 +239,7 @@ def add_profile(b: _Builder, p: CompanyProfile, file_name: str | None = None) ->
     for buyer, awards in buyers.items():
         sole = sum(a.value or 0 for a in awards if a.suppliers <= 1)
         b.link(me, b.company(buyer, kind="public_body"), "supplies", reporter=me,
-               data="contracts_finder", count=len(awards), value=sole or None,
+               data=next((s.name for s in awards[0].sources), "contracts_finder"), count=len(awards), value=sole or None,
                evidence=f"public contract: {awards[0].title[:80]}")
 
     # funding and shareholders (organisations only)

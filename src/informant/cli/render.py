@@ -139,7 +139,8 @@ def _print_public_records(profile: CompanyProfile) -> None:
         for c in pc.items[:5]:
             shared = f" [dim](shared, {c.suppliers} suppliers)[/dim]" if c.suppliers > 1 else ""
             out.print(f"  {str(c.awarded_on or ''):<10}  {c.buyer}: {c.title[:80]} "
-                      f"{_money(c.value) if c.value else ''}{shared}", highlight=False)
+                      f"{_money(c.value) if c.value else ''}"
+                      f"{' inc. VAT' if c.value and c.value_includes_vat else ''}{shared}", highlight=False)
     pd = profile.political_donations
     if pd.found:
         span = (f", {pd.first_donation:%Y}-{pd.last_donation:%Y}"

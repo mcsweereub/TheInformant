@@ -191,7 +191,8 @@ def compare(old: CompanyProfile, new: CompanyProfile) -> Comparison:
         d.value("lei", "LEI parent", lambda p: (p.lei.ultimate_parent or p.lei.direct_parent or None)
                 and (p.lei.ultimate_parent or p.lei.direct_parent).name)
     if d.checked("public_contracts", lambda p: p.public_contracts.searched_for):
-        d.items("public_contracts", lambda p: p.public_contracts.items, lambda c: c.url or c.title,
+        d.items("public_contracts", lambda p: p.public_contracts.items,
+                lambda c: c.reference or c.url or c.title,
                 lambda c: f"{c.awarded_on} {c.buyer}: {c.title[:80]}"
                 + (f" ({_money(c.value)})" if c.value else ""), added="new contract award",
                 report_removed=False)

@@ -11,6 +11,8 @@ from .sources import land_registry
 from .sources.contracts import contracts_material, fetch_contracts
 from .sources.domain import fetch_domain_signals
 from .sources.donations import fetch_donations, fetch_group_donations
+from .sources.find_a_tender import AwardStore
+from .sources.find_a_tender import keep_current as keep_awards_current
 from .sources.gleif import fetch_lei
 from .sources.jobs import fetch_jobs, find_boards, jobs_material
 from .sources.land_registry import (
@@ -50,8 +52,14 @@ def research_contracts(profile: CompanyProfile, *, cache=None,
                        progress: ProgressFn | None = None) -> Page | None:
     """Fill profile.public_contracts; returns the awards as LLM material (or None)."""
     emit(progress, "contracts", "started", "Searching UK public-sector contracts")
-    profile.public_contracts = fetch_contracts(profile.identity.name, cache=cache)
+    store = AwardStore()
+    note = keep_awards_current(store, lambda m: emit(progress, "contracts", "progress", m))
+    ident = profile.identity
+    profile.public_contracts = fetch_contracts(ident.name, company_number=ident.company_number,
+                                               find_a_tender=store, cache=cache)
     pc = profile.public_contracts
+    if note:
+        pc.notes.append(note)
     emit(progress, "contracts", "done", f"{pc.found} contract award(s)", found=pc.found)
     return contracts_material(pc)
 
