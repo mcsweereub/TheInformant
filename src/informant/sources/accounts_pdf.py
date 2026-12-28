@@ -31,6 +31,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from .columns import read_in_columns
 from .companies_house.accounts import is_accounts_filing
 from .companies_house.client import CompaniesHouseClient, CompaniesHouseError
 from .companies_house.mapping import filing_document_url
@@ -663,7 +664,7 @@ def narrative_document(data: bytes, *, cache=None, cache_key: str = "", workers:
                        progress=None) -> tuple[list[PdfPage], list[str], str]:
     """The narrative pages of one filed PDF with their text page by page: (pages, notes,
     "text" or "ocr"). A scan gets a quick pass to choose pages, then each is read at the
-    scan's full resolution, because quotes are checked against this text."""
+    scan's full resolution and column by column, because quotes are checked against this text."""
     texts = pdf_page_texts(data)
     if has_text_layer(texts):
         pages, notes = narrative_pages(texts)
@@ -687,7 +688,8 @@ def narrative_document(data: bytes, *, cache=None, cache_key: str = "", workers:
     if progress:
         progress(f"Reading {len(pages)} narrative pages at full detail")
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        sharp = list(pool.map(lambda p: _ocr(images[p.number - 1], NATIVE_OCR_WIDTH), pages))
+        sharp = list(pool.map(lambda p: read_in_columns(
+            images[p.number - 1], lambda im: _ocr(im, NATIVE_OCR_WIDTH)), pages))
     for page, text in zip(pages, sharp, strict=True):
         page.text = text or page.text
     return pages, notes, "ocr"

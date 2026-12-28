@@ -21,7 +21,7 @@ from ..schema import AccountsRead, Driver, FinancialPeriod
 from .accounts_pdf import narrative_document
 from .scan_backfill import Filing
 
-VERSION = 1  # bump when the pages taken or the prompt change, so filings are read again
+VERSION = 2  # bump when the pages taken or the prompt change, so filings are read again
 MAX_DROP_NOTES = 4
 
 
