@@ -5,8 +5,9 @@ the lookup). Script: `scripts/narrative_test.py`.
 
 ## Verdict
 
-**The front-part rule works for ordinary large private companies. It is weaker for long glossy listed
-reports.**
+**The front-part rule works for ordinary large private companies. On long glossy listed reports it now
+keeps the explanation, but often keeps far more pages than needed** (see "Long listed reports" below,
+which replaces the first round's findings on them).
 
 - First set, 14 filings: the whole strategic report was included in all 14.
 - But I changed the rules while looking at those 14, so that score flatters them. Five filings the rules had
@@ -70,19 +71,85 @@ Fixed, each with a unit test on invented text:
 | Numbered headings missed | John Lewis | "2.1 Segmental reporting", and a table under a second heading |
 | Accounting policy taken as the note | Octopus | section numbers such as "2.6" counted as amounts |
 
+Items 1 and 2 of what was then open (the chairman's statement dropped from long reports, and Greggs
+kept whole) are dealt with in the next section.
+
+## Long listed reports
+
+Tested 28 December 2026, later the same day. For reports with more than 40 pages before the auditor's
+report, the rule now:
+
+1. keeps the strategic report, plus pages headed as the chairman's or chief executive's statement, letter or
+   review, or the financial review, wherever they are (with untitled pages between them, and one after);
+2. ends at "The Strategic Report was approved by the Board", with or without a heading;
+3. if the "Strategic report" heading is only a navigation tab, keeps from page 1 and uses it to find the end;
+4. with neither a heading nor that sentence, keeps everything.
+
+### Six new filings used to develop the change, plus Greggs, Wetherspoon and John Lewis
+
+"Old" and "New" count the front pages kept, without the turnover note. "Sent" adds the note pages.
+"Seconds" is the quick pass over every page plus the full-resolution pass over the sent pages (20-thread PC).
+
+| Company | All pages | Old | New: pages kept | Sent | Seconds (quick + full) | What the new pages hold |
+|---|---|---|---|---|---|---|
+| Greggs | 182 | 122 | 1-71 | 72 | 43 + 25 | chair 10-11, chief executive 16-21, financial review 59-63; ends at the approval on 71 |
+| J D Wetherspoon | 94 | 7 | 3-11, 57-63 | 17 | 32 + 10 | **chairman's statement 3-10**, one appendix page, strategic report |
+| John Lewis | 154 | 12 | 4-15 | 14 | 41 + 7 | unchanged |
+| Marks and Spencer | 208 | **1** | 1-50 | 51 | 66 + 29 | chairman 4, chief executive 5, financial review 18-26, risks to 50 |
+| Fuller, Smith & Turner | 172 | 107 | 1-54 | 56 | 48 + 24 | executive chairman 10-12, financial review 30-32; ends at the approval on 54 |
+| Howden Joinery | 225 | 36 (cut mid-review) | 2-68 | 67 | 67 + 26 | chairman 21, chief executive from 24, financial review 33-38 |
+| Halfords | 191 | 52 | 2-3, 10-61 | 55 | 65 + 25 | chair 10, chief executive 12-14, financial officer 28-31; ends at the approval on 61 |
+| Pets at Home | 159 | 90 | 1-27 | 29 | 64 + 17 | chair 2, financial officer's review 17-20; ends at the approval on 27 |
+| Card Factory | 186 | **6, all Directors' report** | 1-80, 82-83 | 82 | 51 + 30 | chair 10, chief executive from 20, financial officer 66-73; 82-83 are governance, kept in error |
+
+### Four filings the change had never seen
+
+The code was frozen and then run once on these.
+
+| Company | All pages | First run | After two more fixes | Sent | Seconds (quick + full) |
+|---|---|---|---|---|---|
+| Persimmon | 200 | **Failed:** kept 38 pages, most of the strategic report missing, including the start of the financial review | 1-123 (strategic report is 1-82; the rest is governance) | 124 | 60 + 55 |
+| Mitchells & Butlers | 196 | Explanation in; 77 pages (5-81) | 1-67; ends at the approval on 66 | 69 | 64 + 29 |
+| Dunelm | 168 | Explanation in; 126 pages, not cut | Same | 126 | 48 + 52 |
+| Domino's Pizza Group | 208 | Explanation in; 128 pages, not cut | Same | 130 | 63 + 48 |
+
+So the honest score on unseen filings is **3 of 4 kept the explanation on the first run, and only 1 of 4 was
+cut at all** (none cut exactly). The two fixes (don't start at a navigation tab; accept "has been reviewed and
+approved") have only been checked on the filings that showed the problem, and on the nine above.
+
+**How it was checked by eye.** I looked at contact sheets of page images around the start and end of what was
+kept for Greggs, Wetherspoon, Marks and Spencer, Fuller's, Howdens, Halfords, Pets at Home, Card Factory,
+Mitchells and Persimmon. Where a section's pages were not on a sheet I viewed, I relied on the headings in the
+OCR text. Dunelm and Domino's keep everything before the auditor, so there was no boundary to check. I did not
+read every kept page to confirm a reason for turnover or profit is stated on it.
+
+### Failures and what was done
+
+Fixed, each with a unit test on invented text:
+
+| Failure | Seen in | Cause |
+|---|---|---|
+| Chairman's statement dropped | Wetherspoon | it sits outside the strategic report |
+| Long report kept whole | Greggs, Fuller's, Pets at Home | no "Strategic report" heading |
+| Strategic report cut to one page | Marks and Spencer | "Governance" navigation tab read as the next section |
+| Only the Directors' report kept | Card Factory | a wrapped "Strategic Report" low on a page read as its heading |
+| Auditor's report not found, financial review cut off | Howdens | "KPMG LLP's Independent auditor's report" |
+| Strategic report missed | Persimmon | a "Strategic report" tab on a governance page |
+| Approval sentence missed | Mitchells | "has been reviewed and approved"; OCR joined "64has" |
+
 Still open:
 
-1. **The long-report cut can drop the explanation.** Wetherspoon's strategic report says the business review
-   is in the chairman's statement, at pages 3-10. The rule keeps pages 57-63 only. For long reports, also
-   keep the chairman's or chief executive's statement and the financial review. This is the most important
-   gap.
-2. **Greggs has no page headed "Strategic report"** (it is a navigation tab), so 122 pages are kept. A
-   sentence on page 71, "The Strategic Report was approved by the Board", would be a safe place to stop.
-3. **The long-report cut is barely tested.** It fired on only two real filings (John Lewis, Wetherspoon). On
-   the first set, where nothing was over 40 pages, forcing the cut gave the right pages for 13 of 14; Arnold
-   Clark (no heading) would have been kept whole.
-4. **Aldi sits exactly at the 40-page limit**, mostly climate disclosure. Many large companies will be near
-   it, so the limit decides a lot of cost.
+1. **Turnover note on listed groups is unreliable.** None found for Howdens, Card Factory or Dunelm; Marks and
+   Spencer gets the five-year record and Halfords the glossary of alternative performance measures. Some
+   others start on the note's second page. This code was not changed.
+2. **Reports with neither a heading nor the approval sentence are kept whole** (Dunelm 126 pages, Domino's
+   128). Persimmon's 41 governance pages are kept for the same kind of reason.
+3. **Large stylised headings can be misread** ("nancial review" for "Financial review"), so that page is only
+   kept if it falls inside the strategic report or next to a readable heading.
+4. **Committee "Chair's letter" pages** without "committee" near the top are taken for the chairman's (Card
+   Factory, 2 pages).
+5. **Cost.** Long listed reports still send 50 to 130 pages unless they are cut by a heading. If that is too
+   dear for one call per filing, the next thing to try is sending the named reviews alone.
 
 ## What this means for the next step
 
@@ -102,3 +169,6 @@ The filings are not in git. Download each with claude-config's `research/pdf-acc
 First set: 00178711, 00519500, 00543821, 00675216, 01107406, 01261512, 01402643, 02321869, 02816429,
 04241161, 05183743, 06226963, 09263424, SC036386. Unseen set: 00233462, 00502851, 01709784, 01854213,
 03006378.
+
+Long listed reports: development set 00233462, 00241882, 00502851, 01709784, 02128710, 04256886, 04457314,
+08885072, 09002747; unseen set 01818486, 03853545, 04551498, 04708277.
