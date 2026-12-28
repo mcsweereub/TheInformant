@@ -215,16 +215,18 @@ _AUDIT_BODY = re.compile(r"\bwe\s+have\s+audited\b|\bin\s+our\s+opinion\b|\bbasi
 _STRATEGIC_HEADING = re.compile(
     r"(group\s+)?strategic\s+report(\s*\(continued\)|\s+for\s+the\s+.*)?", re.I)
 _NEXT_SECTION_HEADING = re.compile(
-    rf"(directors{_APOSTROPHE}report(\s+for\s+the\s+.*)?|(corporate\s+)?governance(\s+report)?)", re.I)
+    rf"((directors{_APOSTROPHE}report|report\s+of\s+the\s+directors)(\s+for\s+the\s+.*)?|"
+    r"(corporate\s+)?governance(\s+report)?)", re.I)
 _NOTE_HEADING = re.compile(
     r"((analysis\s+of\s+)?(group\s+)?(turnover|revenue)(\s+(and|&)\s+(segment(al)?\s+\w+|"
     r"(operating\s+)?(profit|loss)\b.*))?|"
     r"(turnover|revenue)\s+from\s+contracts\s+with\s+customers|disaggregation\s+of\s+revenue|"
     r"segment(al)?\s+(analysis|information|reporting)|(operating|business)\s+segments)"
     r"(\s*\(continued\))?", re.I)
-_APPROVAL = re.compile(r"approved\b.{0,60}?\bby\s+(the\s+)?(board|directors)\b", re.I | re.S)
-_SIGNED = re.compile(r"signed\b.{0,40}?\bon\s+(its|their|the\s+board[^\n]{0,10}?)\s*behalf|by\s+order\s+of\s+the\s+board",
-                     re.I | re.S)
+_APPROVAL = re.compile(r"approved\b.{0,60}?\bby\s+(the\s+)?(board|directors)\b|\bapproved\s+by\s+and\s+signed\b",
+                       re.I | re.S)
+_SIGNED = re.compile(r"signed\b.{0,40}?\bon\s+(its|their|the\s+board[^\n]{0,10}?)\s*behalf|by\s+order\s+of\s+the\s+board|"
+                     r"signed\s+on\s+behalf\s+of\s+the\s+(board|directors)", re.I | re.S)
 _AMOUNT = re.compile(r"\d{1,3}(,\d{3})+|\b\d+\.\d\b")
 # A note with no table that still answers the question: one business, one market, or won't say.
 _NOT_SPLIT = re.compile(
@@ -237,7 +239,7 @@ def _heading_at(text: str, pattern: re.Pattern[str]) -> int | None:
     """Index, among the non-blank lines, of a line that is this heading and nothing else
     (after an optional section number)."""
     for i, raw in enumerate(line for line in text.splitlines() if line.strip()):
-        line = re.sub(r"^\s*(\d{1,3}[.):]?\s+)?", "", raw).strip(" \t|_—–-")
+        line = re.sub(r"^\s*(\d{1,3}[.,):]?\s+)?", "", raw).strip(" \t|_—–-")
         if pattern.fullmatch(line):
             return i
     return None

@@ -117,3 +117,18 @@ def test_turnover_note_without_a_table_counts_but_the_statement_line_does_not():
     one_market = "4. Analysis of turnover\nAll turnover arose within the United Kingdom."
     pages, _ = narrative_pages([STRATEGIC, AUDIT, statement, one_market])
     assert numbers(pages, "turnover_note") == [4]
+
+
+def test_other_wordings_of_the_approval_block_and_directors_report_end_a_long_strategic_report():
+    signed = "Outlook is good.\nAPPROVED BY AND SIGNED ON BEHALF OF THE BOARD OF DIRECTORS"
+    texts = [COVER, STRATEGIC, FILLER, signed, *[FILLER] * 40, AUDIT]
+    assert numbers(narrative_pages(texts)[0]) == [2, 3, 4]
+    report = "Report of the directors\nThe directors present their report."
+    texts = [COVER, STRATEGIC, FILLER, report, *[FILLER] * 40, AUDIT]
+    assert numbers(narrative_pages(texts)[0]) == [2, 3]
+
+
+def test_a_note_number_misread_with_a_comma_is_still_found():
+    note = "4, Revenue\nThe company operates within one business segment, in the United Kingdom."
+    pages, _ = narrative_pages([STRATEGIC, AUDIT, STATEMENT, note])
+    assert numbers(pages, "turnover_note") == [4]

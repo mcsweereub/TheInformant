@@ -1,6 +1,6 @@
 """Try narrative_pages on scanned filings and leave what's needed to check it by eye.
 
-    uv run python -I scripts/narrative_test.py DATA_DIR OUT_DIR [--sheets]
+    uv run python -I scripts/narrative_test.py DATA_DIR OUT_DIR [--sheets] [--resharp]
 
 DATA_DIR holds <company number>/<made-up date>.pdf (claude-config's pdf-accounts/bench/fetch.py).
 For each filing OUT_DIR gets <number>.json (per-page quick text, chosen pages, their full-resolution
@@ -66,14 +66,15 @@ def main() -> None:
             old["quick_seconds"] = round(time.perf_counter() - t, 1)
             old["text_layer_chars"] = sum(len(x.strip()) for x in pdf_page_texts(content))
         pages, notes = narrative_pages(old["quick"])
-        sharp = old.get("sharp", {})
+        sharp = {} if "--resharp" in sys.argv else old.get("sharp", {})
         todo = [p.number for p in pages if str(p.number) not in sharp]
         if todo:
             images = images or _page_images(content)
             t = time.perf_counter()
             with ThreadPoolExecutor(workers) as pool:
                 texts = list(pool.map(lambda n, scans=images: _ocr(scans[n - 1], NATIVE), todo))
-            old["sharp_page_seconds"] = round((time.perf_counter() - t) / len(todo), 2)
+            old["sharp_seconds"] = round(time.perf_counter() - t, 1)
+            old.pop("sharp_page_seconds", None)
             sharp.update({str(n): x for n, x in zip(todo, texts, strict=True)})
         old.update(sharp=sharp, made_up=pdf.stem, total=len(old["quick"]), notes=notes,
                    chosen={str(p.number): p.topics for p in pages})
@@ -84,7 +85,7 @@ def main() -> None:
         nums = [p.number for p in pages if "narrative" in p.topics]
         print(number, pdf.stem, f"total={old['total']} narrative={nums[:1]}..{nums[-1:]} ({len(nums)})",
               "note=", [p.number for p in pages if "turnover_note" in p.topics],
-              f"quick={old['quick_seconds']}s sharp/page={old.get('sharp_page_seconds')}",
+              f"quick={old['quick_seconds']}s sharp={old.get('sharp_seconds')}s",
               "width=", None if images is None or images[0] is None else images[0].width, notes, flush=True)
 
 
