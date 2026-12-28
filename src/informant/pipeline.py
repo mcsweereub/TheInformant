@@ -21,7 +21,7 @@ from .errors import ConfigError, InformantError, NotFoundError
 from .group import group_companies as group_companies  # re-exported: library API
 from .group import overseas_group_companies as overseas_group_companies
 from .llm import judge_headlines, make_complete, write_insights
-from .llm.accounts import CLAUDE_MAX_CHARS, MAX_CHARS, extract_accounts
+from .llm.accounts import CLAUDE_MAX_CHARS, MAX_CHARS, extract_accounts, extract_group_parents
 from .llm.models import CLAUDE_BACKENDS
 from .llm.news import SENTIMENT_SCORES
 from .progress import ProgressFn, emit
@@ -397,6 +397,10 @@ def research_company(
     else:
         emit(progress, "domain", "skipped", "Domain signals skipped")
 
+    if llm and depth == "full":
+        research_ixbrl_parents(profile, llm_cache=LlmCache() if caching else None,
+                               progress=progress)
+
     if pdf_accounts is None:
         pdf_accounts = os.environ.get("INFORMANT_PDF_ACCOUNTS", "on").strip().lower() not in _OFF
     if pdf_accounts and depth == "full":
@@ -700,6 +704,30 @@ def research_pdf_accounts(profile: CompanyProfile, *, use_llm: bool = True, use_
          periods=added, url=doc.url)
     return bool(added or result.principal_activities or result.shareholders or result.findings
                 or result.smallest_group_parent or result.largest_group_parent)
+
+
+def research_ixbrl_parents(profile: CompanyProfile, *, llm_cache: LlmCache | None = None,
+                           progress: ProgressFn | None = None) -> None:
+    """When the latest accounts are iXBRL and their notes mention group accounts, name the
+    parents that draw them up. Says nothing (no events, no model call) otherwise."""
+    fin = profile.financials
+    if not fin._group_note:
+        return
+    note, url = fin._group_note
+    stage = "accounts_parents"
+    emit(progress, stage, "started", "Reading the group accounts note")
+    complete, _ = make_complete(cache=llm_cache)
+    result = extract_group_parents(profile.identity.name, note, complete)
+    fin.smallest_group_parent = result.smallest_group_parent
+    fin.largest_group_parent = result.largest_group_parent
+    fin.notes.extend(result.notes)
+    found = [p.name for p in (fin.smallest_group_parent, fin.largest_group_parent) if p]
+    if found:
+        fin.notes.append(f"group accounts parent(s) read by the LLM from the accounts note: {url}")
+    if result.notes:
+        emit(progress, stage, "failed", result.notes[-1])
+    else:
+        emit(progress, stage, "done", ", ".join(dict.fromkeys(found)) or "No parent named")
 
 
 def research_reasons(profile: CompanyProfile, *, use_llm: bool = True, accounts_cache=None,

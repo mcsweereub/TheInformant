@@ -22,6 +22,7 @@ from bs4 import BeautifulSoup
 
 from ...schema import FinancialPeriod, Financials, ParentAccounts, ScannedFiling
 from ..donations import political_statement
+from ..group_note import group_note
 from .client import CompaniesHouseClient, CompaniesHouseError
 from .mapping import filing_document_url, source
 
@@ -238,6 +239,8 @@ def fetch_financials(client: CompaniesHouseClient, number: str, cache=None,
         result.notes.append("no accounts have been filed yet")
         return result
 
+    # Only the newest year's notes say who the parents are now.
+    latest = max(filings[:max_filings], key=_made_up)
     merged: dict[date, FinancialPeriod] = {}
     pdf_only: list[str] = []
     for item in filings[:max_filings]:
@@ -246,11 +249,14 @@ def fetch_financials(client: CompaniesHouseClient, number: str, cache=None,
         cached = cache.get(meta_url) if cache is not None else None
         if cached is not None and "political" not in cached:
             cached = None  # cached before statements were read: read the document once more
+        if cached is not None and item is latest and "group_note" not in cached:
+            cached = None  # likewise for the group accounts note
         if cached is not None:
             periods = cached.get("periods") or []
             statement = cached.get("political")
+            note = cached.get("group_note")
         else:
-            statement = None
+            statement = note = None
             try:
                 if IXBRL not in client.document_formats(meta_url):
                     periods = []
@@ -258,14 +264,21 @@ def fetch_financials(client: CompaniesHouseClient, number: str, cache=None,
                     document = client.document_content(meta_url, IXBRL)
                     periods = parse_ixbrl(document)
                     statement = political_statement(document_text(document))
+                    if item is latest:
+                        note = group_note(document)
             except CompaniesHouseError as e:
                 result.notes.append(f"accounts made up to {made_up} could not be read: {e}")
                 continue
             if cache is not None:
-                cache.put(meta_url, {"company_number": number, "made_up": made_up, "periods": periods,
-                                     "political": statement})
+                entry = {"company_number": number, "made_up": made_up, "periods": periods,
+                         "political": statement}
+                if item is latest:
+                    entry["group_note"] = note
+                cache.put(meta_url, entry)
         if statement and result._political_statement is None:
             result._political_statement = (statement, filing_document_url(number, item))
+        if item is latest and note:
+            result._group_note = (note, filing_document_url(number, item))
         if result.latest_filing_format is None:
             result.latest_filing_format = "ixbrl" if periods else "pdf"
         if not periods:
