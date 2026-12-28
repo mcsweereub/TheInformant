@@ -59,7 +59,7 @@ class ReasonsExtraction(BaseModel):
 
 
 def pages_message(company_name: str, made_up: date, pages: list[tuple[int, str]],
-                  note_pages: tuple[int, ...] = ()) -> tuple[str, list[tuple[int, str]]]:
+                  note_pages: tuple[int, ...] = (), header: str = "") -> tuple[str, list[tuple[int, str]]]:
     """(the user message, the pages that fitted in it). The turnover note is kept first, then
     the narrative in page order."""
     room, kept = MAX_PAGE_CHARS, []
@@ -69,7 +69,8 @@ def pages_message(company_name: str, made_up: date, pages: list[tuple[int, str]]
             room -= len(text)
     kept.sort()
     body = "\n\n".join(f"=== PAGE {n}\n{text.strip()}" for n, text in kept)
-    return (f"Company: {company_name}\nAccounts made up to: {made_up.isoformat()}\n\nPages:\n\n{body}\n\n"
+    header = header or f"Company: {company_name}\nAccounts made up to: {made_up.isoformat()}"
+    return (f"{header}\n\nPages:\n\n{body}\n\n"
             "=== END OF PAGES\n\nNow record the reasons as JSON."), kept
 
 
@@ -190,54 +191,58 @@ def _year_end(text: str, made_up: date) -> date | None:
     return end if 0 < (made_up - end).days <= 400 + SAME_YEAR_DAYS else None
 
 
+def check_record(r: ExtractedReason, pages: list[tuple[int, str]], made_up: date,
+                 url: str, periods: list[FinancialPeriod] = ()) -> Driver | str:
+    """The record as a Driver, or why it was rejected."""
+    quote = " ".join(r.quote.split())
+    reason = " ".join(r.reason.split())
+    measure = " ".join(r.measure.split())
+
+    def drop(why: str) -> str:
+        return f"{measure or 'a reason'}: {why}"
+
+    if not reason or not measure:
+        return drop("no reason or measure given")
+    end = _year_end(r.year_end, made_up)
+    if end is None:
+        return drop(f"the year {r.year_end!r} isn't one these accounts cover")
+    found = find_quote(quote, pages) if len(quote) <= QUOTE_LIMIT else None
+    if found is None:
+        return drop("the quote isn't in the accounts")
+    page, text = found
+    figures = numbers_in(reason)
+    if not figures <= numbers_in(quote):
+        return drop("the reason has a number that isn't in its quote")
+    if not figures <= numbers_in(text):
+        return drop("the quote has a number that isn't on the page")
+
+    squeezed = re.sub(r"[,\s]", "", "\n".join(t for _, t in pages))
+    before, after = (v.strip() if figure_in_text(v.strip(), squeezed) else None
+                     for v in (r.from_value, r.to_value))
+    metric = metric_of(measure)
+    period = next((p for p in periods if abs((p.period_end - end).days) <= SAME_YEAR_DAYS), None)
+    actual = getattr(period, metric) if period is not None and metric else None
+    if after and actual is not None and not agrees_with_accounts(after, actual):
+        metric = None  # same name, different figure (with joint ventures, say)
+    return Driver(
+        period_end=end, metrics=[metric] if metric else [], measure=measure, direction=r.direction,
+        from_value=before, to_value=after, explanation=reason, cause=r.cause,
+        citations=[Citation(source=url, quote=quote, page=page, verified=True,
+                            checked_against="source_text")],
+        confidence="stated", verified=True)
+
+
 def check_reasons(records: list[ExtractedReason], pages: list[tuple[int, str]], made_up: date,
                   url: str, periods: list[FinancialPeriod] = ()) -> Checked:
     out = Checked([], [])
     seen: set[tuple] = set()
     for r in records:
-        quote = " ".join(r.quote.split())
-        reason = " ".join(r.reason.split())
-        measure = " ".join(r.measure.split())
-
-        def drop(why: str, label: str = measure) -> None:
-            out.dropped.append(f"{label or 'a reason'}: {why}")
-
-        if not reason or not measure:
-            drop("no reason or measure given")
+        result = check_record(r, pages, made_up, url, periods)
+        if isinstance(result, str):
+            out.dropped.append(result)
             continue
-        end = _year_end(r.year_end, made_up)
-        if end is None:
-            drop(f"the year {r.year_end!r} isn't one these accounts cover")
-            continue
-        found = find_quote(quote, pages) if len(quote) <= QUOTE_LIMIT else None
-        if found is None:
-            drop("the quote isn't in the accounts")
-            continue
-        page, text = found
-        figures = numbers_in(reason)
-        if not figures <= numbers_in(quote):
-            drop("the reason has a number that isn't in its quote")
-            continue
-        if not figures <= numbers_in(text):
-            drop("the quote has a number that isn't on the page")
-            continue
-        key = (end, compact(measure), compact(quote))
-        if key in seen:
-            continue
-        seen.add(key)
-
-        squeezed = re.sub(r"[,\s]", "", "\n".join(t for _, t in pages))
-        before, after = (v.strip() if figure_in_text(v.strip(), squeezed) else None
-                         for v in (r.from_value, r.to_value))
-        metric = metric_of(measure)
-        period = next((p for p in periods if abs((p.period_end - end).days) <= SAME_YEAR_DAYS), None)
-        actual = getattr(period, metric) if period is not None and metric else None
-        if after and actual is not None and not agrees_with_accounts(after, actual):
-            metric = None  # same name, different figure (with joint ventures, say)
-        out.drivers.append(Driver(
-            period_end=end, metrics=[metric] if metric else [], measure=measure, direction=r.direction,
-            from_value=before, to_value=after, explanation=reason, cause=r.cause,
-            citations=[Citation(source=url, quote=quote, page=page, verified=True,
-                                checked_against="source_text")],
-            confidence="stated", verified=True))
+        key = (result.period_end, compact(result.measure), compact(result.citations[0].quote))
+        if key not in seen:
+            seen.add(key)
+            out.drivers.append(result)
     return out

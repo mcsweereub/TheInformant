@@ -60,7 +60,7 @@ from .sources.companies_house.details import STAGE as REGISTRY_STAGE
 from .sources.companies_house.details import add_registry_details, add_risk_flags
 from .sources.news import DEFAULT_DAYS as DEFAULT_NEWS_DAYS
 from .sources.news import fetch_news, mentions, search_names
-from .sources.reasons import read_reasons
+from .sources.reasons import MAX_PARENT_FILINGS, read_parent_reasons, read_reasons
 from .sources.scan_backfill import Filing, backfill
 from .sources.web_search import PEOPLE_AND_SOCIAL_DOMAINS, WebSearch
 from .sources.website.discovery import Discovery
@@ -414,10 +414,14 @@ def research_company(
         research_reasons(profile, use_llm=llm,
                          accounts_cache=AccountsCache() if caching else None,
                          llm_cache=LlmCache() if caching else None, progress=progress)
+        research_parent_reasons(profile, use_llm=llm,
+                                accounts_cache=AccountsCache() if caching else None,
+                                llm_cache=LlmCache() if caching else None, progress=progress)
     else:
         emit(progress, "accounts_scan", "skipped", "PDF accounts reading disabled")
         emit(progress, "accounts_pdf", "skipped", "PDF accounts reading disabled")
         emit(progress, "accounts_reasons", "skipped", "PDF accounts reading disabled")
+        emit(progress, "parent_reasons", "skipped", "PDF accounts reading disabled")
 
     match_customers_on_register(profile, progress=progress)
 
@@ -743,6 +747,57 @@ def research_reasons(profile: CompanyProfile, *, use_llm: bool = True, accounts_
     fin.notes.extend(notes)
     emit(progress, stage, "done", f"{len(fin.drivers)} reason(s) from {len(fin.accounts_read)} filing(s)",
          reasons=len(fin.drivers), filings=len(fin.accounts_read))
+
+
+def research_parent_reasons(profile: CompanyProfile, *, use_llm: bool = True, accounts_cache=None,
+                            llm_cache: LlmCache | None = None,
+                            progress: ProgressFn | None = None) -> None:
+    """Where the parent's group accounts are filed on this company's record, record why the
+    parent says the group's results changed, in `parent_drivers` only. INFORMANT_REASONS=off
+    turns it off."""
+    fin = profile.financials
+    stage = "parent_reasons"
+    dated = [p for p in fin.parent_accounts if p.period_end and p._meta_url and p.document_url]
+    if not dated:
+        emit(progress, stage, "skipped", "No parent group accounts to read")
+        return
+    if os.environ.get("INFORMANT_REASONS", "on").strip().lower() in _OFF:
+        emit(progress, stage, "skipped", "Reading reasons disabled")
+        return
+    if not use_llm:
+        emit(progress, stage, "skipped", "Reading reasons needs an LLM")
+        return
+    complete, backend = make_complete(cache=llm_cache)
+    if backend not in CLAUDE_BACKENDS:
+        fin.notes.append("the parent's reasons weren't read: that needs Claude (Claude Code or the API)")
+        emit(progress, stage, "skipped", "Reading reasons needs Claude")
+        return
+    chosen = dated[:MAX_PARENT_FILINGS]
+    if len(dated) > len(chosen):
+        fin.notes.append(f"parent's reasons: only the newest {len(chosen)} of {len(dated)} "
+                         "group accounts were read")
+    emit(progress, stage, "started", f"Reading the parent's explanations in {len(chosen)} filing(s)")
+
+    def step(message: str) -> None:
+        emit(progress, stage, "progress", message)
+
+    try:
+        with CompaniesHouseClient(os.environ.get("COMPANIES_HOUSE_API_KEY", "")) as ch:
+            filings = [Filing(p.period_end, str(p.filed_on or ""), p.document_url, p._meta_url,
+                              partial(ch.document_content, p._meta_url, "application/pdf",
+                                      max_bytes=MAX_SCAN_BYTES))
+                       for p in chosen]
+            fin.parent_drivers, fin.parent_accounts_read, notes = read_parent_reasons(
+                filings, profile.identity.name, complete, cache=accounts_cache, periods=fin.periods,
+                previous_names=[n.name for n in profile.identity.previous_names], progress=step)
+    except InformantError as e:
+        fin.notes.append(f"the parent's reasons could not be read: {e}")
+        emit(progress, stage, "failed", str(e))
+        return
+    fin.notes.extend(notes)
+    emit(progress, stage, "done",
+         f"{len(fin.parent_drivers)} group reason(s) from {len(fin.parent_accounts_read)} filing(s)",
+         reasons=len(fin.parent_drivers), filings=len(fin.parent_accounts_read))
 
 
 def research_wikipedia(profile: CompanyProfile, *, cache: PageCache | None = None,
