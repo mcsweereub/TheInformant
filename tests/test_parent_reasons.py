@@ -206,7 +206,7 @@ def test_the_parents_reasons_are_stored_apart_cached_and_printed_with_labels(
     out = " ".join(capsys.readouterr().out.split())
     assert "Why the parent (Acme Holdings Group Limited) says results changed" in out
     assert "figures are the group's, not this company's" in out
-    assert 'About the whole group: "turnover" up £80m -> £90m (GBP)' in out
+    assert 'About the whole group: "turnover" up £80m -> £90m:' in out
     assert "this company's own figure went down that year" in out
     assert "About the group's Europe part, which includes this company" in out
     assert "Why results changed, in the company's words" not in out

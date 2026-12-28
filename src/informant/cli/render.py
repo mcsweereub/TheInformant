@@ -72,6 +72,10 @@ def _print_parent_reasons(profile: CompanyProfile) -> None:
     parent = next((d.parent_name for d in fin.parent_drivers if d.parent_name), None)
     say(f"Why the parent{f' ({parent})' if parent else ''} says results changed. These are its "
         "group accounts: figures are the group's, not this company's:")
+    # Said once: many of the figures are counts or percentages, not money.
+    foreign = sorted({d.currency for d in fin.parent_drivers if d.currency and d.currency != "GBP"})
+    if foreign:
+        say(f"  The group accounts are in {', '.join(foreign)}.")
     for year in sorted({r.period_end for r in fin.parent_accounts_read}
                        | {d.period_end for d in fin.parent_drivers}, reverse=True):
         reasons = [d for d in fin.parent_drivers if d.period_end == year]
@@ -90,7 +94,6 @@ def _print_parent_reasons(profile: CompanyProfile) -> None:
             else:
                 who = "About the whole group"
             figures = f" {d.from_value or '?'} -> {d.to_value or '?'}" if d.from_value or d.to_value else ""
-            figures += f" ({d.currency})" if figures and d.currency else ""
             direction = "" if d.direction == "context" else f" {d.direction}"
             say(f'    {who}: "{d.measure}"{direction}{figures}: {d.explanation} [{d.cause}]')
             if d.own_direction and d.direction in ("up", "down") and d.own_direction != d.direction:
