@@ -96,6 +96,8 @@ All of this is exact registry data: no LLM, no scraping, about 4 seconds per com
   been tested on real bank or insurer scans. A bank that prints no total income line shows none.
 - **Scanned accounts** (large companies, groups, banks): Companies House stores these as
   images. See [Scanned accounts](#scanned-accounts) below.
+- **ZIP accounts** (listed companies, ESEF format): the annual report inside the ZIP is read
+  directly, with exact tagged figures and real text. See [docs/zip-accounts.md](docs/zip-accounts.md).
 - **Share capital** (`capital`): allotments, buybacks and cancellations. An allotment
   means new shares were issued, usually a funding round or a share scheme.
 - **Charges** (`charges`): mortgages and other security, with the lenders' names and

@@ -36,6 +36,7 @@ from .companies_house.accounts import is_accounts_filing
 from .companies_house.client import CompaniesHouseClient, CompaniesHouseError
 from .companies_house.mapping import filing_document_url
 from .donations import political_statement
+from .esef import MAX_ZIP_BYTES, ZIP, EsefError, is_xhtml, page_texts, report_xhtml
 from .group_note import PATTERN as GROUP_NOTE
 from .httpsafe import get_capped, safe_client
 from .website.extract import core_name, site_host
@@ -707,11 +708,12 @@ def ocr_document(data: bytes, *, cache=None, cache_key: str = "", workers: int |
 
 def narrative_document(data: bytes, *, cache=None, cache_key: str = "", workers: int | None = None,
                        progress=None) -> tuple[list[PdfPage], list[str], str]:
-    """The narrative pages of one filed PDF with their text page by page: (pages, notes,
-    "text" or "ocr"). A scan gets a quick pass to choose pages, then each is read at the
+    """The narrative pages of one filed PDF (or ESEF report XHTML) with their text page by
+    page: (pages, notes, "text" or "ocr"). A scan gets a quick pass to choose pages, then each is read at the
     scan's full resolution and column by column, because quotes are checked against this text."""
-    texts = pdf_page_texts(data)
-    if has_text_layer(texts):
+    xhtml = is_xhtml(data)
+    texts = page_texts(data) if xhtml else pdf_page_texts(data)
+    if xhtml or has_text_layer(texts):
         pages, notes = narrative_pages(texts)
         return pages, notes, "text"
     if tesseract_path() is None:
@@ -753,10 +755,23 @@ def get_accounts_document(client: CompaniesHouseClient, number: str, company_nam
     if item is None:
         return None
     meta = item["links"]["document_metadata"]
-    if IXBRL in client.document_formats(meta):
+    formats = client.document_formats(meta)
+    if IXBRL in formats:
         return None  # accounts.py reads those exactly
     made_up = made_up_date(item)
     notes: list[str] = []
+
+    if ZIP in formats:  # the filed document is the annual report, with real text
+        url = filing_document_url(number, item, zipped=True) or meta
+        try:
+            texts = page_texts(report_xhtml(
+                client.document_content(meta, ZIP, max_bytes=MAX_ZIP_BYTES)))
+        except (CompaniesHouseError, EsefError) as e:
+            notes.append(f"the filed accounts ZIP couldn't be read: {e}")
+        else:
+            return AccountsDocument("annual_report", url, made_up, item.get("date"), len(texts),
+                                    select_pages(texts), notes,
+                                    political_statement("\n".join(texts)))
 
     if crawler is not None and made_up is not None:
         if progress:
@@ -782,6 +797,10 @@ def get_accounts_document(client: CompaniesHouseClient, number: str, company_nam
                                     political_statement(" ".join(texts)))
         notes.append("the company's own annual report PDF wasn't found")
 
+    if ZIP in formats and PDF not in formats:  # no scan to fall back on
+        return AccountsDocument("annual_report",
+                                filing_document_url(number, item, zipped=True) or meta,
+                                made_up, item.get("date"), 0, [], notes)
     if tesseract_path() is None:
         notes.append("the filed accounts are a scanned image and Tesseract (OCR) isn't installed")
         return AccountsDocument("ocr", filing_document_url(number, item) or meta, made_up,

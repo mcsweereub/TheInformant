@@ -59,6 +59,7 @@ from .sources.companies_house.client import MAX_SCAN_BYTES
 from .sources.companies_house.customers import resolve_customers
 from .sources.companies_house.details import STAGE as REGISTRY_STAGE
 from .sources.companies_house.details import add_registry_details, add_risk_flags
+from .sources.esef import load_document, load_zip
 from .sources.news import DEFAULT_DAYS as DEFAULT_NEWS_DAYS
 from .sources.news import fetch_news, mentions, search_names
 from .sources.reasons import MAX_PARENT_FILINGS, read_parent_reasons, read_reasons
@@ -572,7 +573,8 @@ def research_scanned_accounts(profile: CompanyProfile, *, accounts_cache=None,
     table rules (no LLM), and merge them into the financials. Returns True if anything was added."""
     fin = profile.financials
     stage = "accounts_scan"
-    if not fin._scanned:
+    scans = [f for f in fin._scanned if not f.esef]  # ESEF figures are already read from tags
+    if not scans:
         emit(progress, stage, "skipped", "No scanned accounts to read")
         return False
     if tesseract_path() is None:
@@ -580,7 +582,7 @@ def research_scanned_accounts(profile: CompanyProfile, *, accounts_cache=None,
                          "(run `informant setup`)")
         emit(progress, stage, "failed", "Tesseract isn't installed")
         return False
-    emit(progress, stage, "started", f"Reading {len(fin._scanned)} scanned accounts filing(s)")
+    emit(progress, stage, "started", f"Reading {len(scans)} scanned accounts filing(s)")
 
     def step(message: str) -> None:
         emit(progress, stage, "progress", message)
@@ -590,7 +592,7 @@ def research_scanned_accounts(profile: CompanyProfile, *, accounts_cache=None,
             filings = [Filing(f.made_up, f.filed_on, f.url, f.meta_url,
                               partial(ch.document_content, f.meta_url, "application/pdf",
                                       max_bytes=MAX_SCAN_BYTES))
-                       for f in fin._scanned]
+                       for f in scans]
             periods, notes = backfill(filings, cache=accounts_cache, progress=step,
                                       sector=profile.sector)
     except InformantError as e:
@@ -628,17 +630,18 @@ def research_pdf_accounts(profile: CompanyProfile, *, use_llm: bool = True, use_
                           llm_cache: LlmCache | None = None,
                           progress: ProgressFn | None = None, search=None) -> bool:
     """When the newest accounts are PDF-only, read their figures and facts from the
-    company's own annual report or, failing that, an OCR of the filed scan.
+    company's own annual report or, failing that, an OCR of the filed scan. For an ESEF
+    ZIP, the filed report itself is read: tagged figures stay, this fills the rest.
     Returns True if anything was added."""
     fin = profile.financials
-    if fin.latest_filing_format != "pdf":
+    if fin.latest_filing_format not in ("pdf", "esef"):
         emit(progress, "accounts_pdf", "skipped", "Accounts are machine-readable or absent")
         return False
     if not use_llm:
         emit(progress, "accounts_pdf", "skipped", "Reading PDF accounts needs an LLM")
         return False
     ident = profile.identity
-    emit(progress, "accounts_pdf", "started", "Reading the PDF accounts")
+    emit(progress, "accounts_pdf", "started", "Reading the accounts document")
 
     def step(message: str) -> None:
         emit(progress, "accounts_pdf", "progress", message)
@@ -749,7 +752,7 @@ def research_reasons(profile: CompanyProfile, *, use_llm: bool = True, accounts_
     fin = profile.financials
     stage = "accounts_reasons"
     if not fin._scanned:
-        emit(progress, stage, "skipped", "No PDF accounts to read")
+        emit(progress, stage, "skipped", "No PDF or ZIP accounts to read")
         return
     if os.environ.get("INFORMANT_REASONS", "on").strip().lower() in _OFF:
         emit(progress, stage, "skipped", "Reading reasons disabled")
@@ -770,8 +773,7 @@ def research_reasons(profile: CompanyProfile, *, use_llm: bool = True, accounts_
     try:
         with CompaniesHouseClient(os.environ.get("COMPANIES_HOUSE_API_KEY", "")) as ch:
             filings = [Filing(f.made_up, f.filed_on, f.url, f.meta_url,
-                              partial(ch.document_content, f.meta_url, "application/pdf",
-                                      max_bytes=MAX_SCAN_BYTES))
+                              partial(load_zip if f.esef else load_document, ch, f.meta_url))
                        for f in fin._scanned]
             fin.drivers, fin.accounts_read, notes = read_reasons(
                 filings, profile.identity.name, complete, cache=accounts_cache, periods=fin.periods,
@@ -821,8 +823,7 @@ def research_parent_reasons(profile: CompanyProfile, *, use_llm: bool = True, ac
     try:
         with CompaniesHouseClient(os.environ.get("COMPANIES_HOUSE_API_KEY", "")) as ch:
             filings = [Filing(p.period_end, str(p.filed_on or ""), p.document_url, p._meta_url,
-                              partial(ch.document_content, p._meta_url, "application/pdf",
-                                      max_bytes=MAX_SCAN_BYTES))
+                              partial(load_document, ch, p._meta_url))
                        for p in chosen]
             fin.parent_drivers, fin.parent_accounts_read, notes = read_parent_reasons(
                 filings, profile.identity.name, complete, cache=accounts_cache, periods=fin.periods,

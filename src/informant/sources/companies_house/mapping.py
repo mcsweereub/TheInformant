@@ -49,12 +49,14 @@ def source(number: str, suffix: str = "") -> Source:
     return Source(name="companies_house", url=f"{PUBLIC_URL}/company/{number}{suffix}")
 
 
-def filing_document_url(number: str, item: dict) -> str | None:
-    """Public link to a filing's PDF on the Companies House website."""
+def filing_document_url(number: str, item: dict, *, zipped: bool = False) -> str | None:
+    """Public link to a filing's PDF on the Companies House website, or with `zipped` to its
+    ZIP (ESEF accounts have no PDF there)."""
     tid = item.get("transaction_id")
     if not tid:
         return None
-    return f"{PUBLIC_URL}/company/{number}/filing-history/{tid}/document?format=pdf&download=0"
+    query = "format=zip&download=1" if zipped else "format=pdf&download=0"
+    return f"{PUBLIC_URL}/company/{number}/filing-history/{tid}/document?{query}"
 
 
 def filing_description(item: dict) -> str | None:
