@@ -15,6 +15,7 @@ from __future__ import annotations
 import ast
 import operator
 import re
+from collections.abc import Callable
 from typing import Annotated, Any, get_args
 
 from pydantic import BaseModel, BeforeValidator, Field
@@ -216,6 +217,38 @@ def individual_names(p: CompanyProfile) -> list[tuple[str, str]]:
 def names_individual(text: str, names: list[tuple[str, str]]) -> bool:
     words = set(re.findall(r"[a-z]+", text.lower()))
     return any(f in words and s in words for f, s in names)
+
+
+def person_checker(p: CompanyProfile) -> Callable[[str], bool]:
+    """Whether a text names an individual on the register. The company's own names are taken
+    out first: "Jane Baker Bakeries" is not a mention of its director Jane Baker. Where the
+    name is nothing but a person's ("Jane Baker Limited"), only the full form with "Limited"
+    is taken out."""
+    names = individual_names(p)
+
+    def flatten(text: str) -> str:
+        flat = f" {' '.join(re.findall(r'[a-z]+', text.lower()))} "
+        return flat.replace(" limited ", " ltd ")
+
+    own = []
+    for name in [p.identity.name, *(n.name for n in p.identity.previous_names)]:
+        full = flatten(name)
+        words = full.split()
+        while words and words[-1] in {"ltd", "plc", "llp"}:
+            words.pop()
+        if not words:
+            continue
+        bare = " ".join(words)
+        persons_name = len(words) == 2 and names_individual(bare, names)
+        own.append(full if persons_name else f" {bare} ")
+
+    def check(text: str) -> bool:
+        flat = flatten(text)
+        for phrase in own:
+            flat = flat.replace(phrase, " ")
+        return names_individual(flat, names)
+
+    return check
 
 
 _OPERATORS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv}

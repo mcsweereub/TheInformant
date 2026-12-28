@@ -22,6 +22,7 @@ from .group import group_companies as group_companies  # re-exported: library AP
 from .group import overseas_group_companies as overseas_group_companies
 from .llm import judge_headlines, make_complete, write_insights
 from .llm.accounts import CLAUDE_MAX_CHARS, MAX_CHARS, extract_accounts
+from .llm.insights import person_checker
 from .llm.models import CLAUDE_BACKENDS
 from .llm.news import SENTIMENT_SCORES
 from .progress import ProgressFn, emit
@@ -70,6 +71,7 @@ from .sources.website.parse import CrawlResult, Page
 from .sources.website.research import (
     add_evidence,
     extract_from_material,
+    is_person,
     research_website,
     summary_sentences,
 )
@@ -557,6 +559,7 @@ def research_web_mentions(profile: CompanyProfile, search: WebSearch, *,
 
 
 MAX_SCAN_NOTES = 6
+NO_SCAN_FIGURES = "no figures could be read from the scanned accounts"
 
 
 def research_scanned_accounts(profile: CompanyProfile, *, accounts_cache=None,
@@ -610,7 +613,7 @@ def research_scanned_accounts(profile: CompanyProfile, *, accounts_cache=None,
         notes.insert(0, f"{added} year(s) of figures read by OCR from scanned accounts; "
                         f"{doubtful} figure(s) couldn't be checked and are marked unverified")
     else:
-        notes.insert(0, "no figures could be read from the scanned accounts")
+        notes.insert(0, NO_SCAN_FIGURES)
     fin.notes.extend(notes)
     emit(progress, stage, "done", f"{added} year(s) of figures", periods=added, unverified=doubtful)
     return bool(added)
@@ -648,7 +651,8 @@ def research_pdf_accounts(profile: CompanyProfile, *, use_llm: bool = True, use_
             doc = get_accounts_document(ch, ident.company_number or "", ident.name,
                                         crawler=crawler if use_web else None,
                                         website=profile.website.url, seed_links=seeds,
-                                        cache=accounts_cache, progress=step, search=search)
+                                        cache=accounts_cache, progress=step, search=search,
+                                        owned=bool(profile.ownership.parents or fin.parent_accounts))
     except InformantError as e:
         fin.notes.append(f"PDF accounts could not be read: {e}")
         emit(progress, "accounts_pdf", "failed", str(e))
@@ -688,15 +692,19 @@ def research_pdf_accounts(profile: CompanyProfile, *, use_llm: bool = True, use_
     how = ("the company's annual report" if doc.method == "annual_report"
            else "an OCR of the scanned filing")
     fin.notes = [n for n in fin.notes if "PDF only" not in n]
-    fin.notes.extend(doc.notes + result.notes)
+    if added:  # the OCR rules may have found nothing where the model did
+        fin.notes = [n for n in fin.notes if n != NO_SCAN_FIGURES]
+    said_tesseract = any("Tesseract" in n for n in fin.notes)
+    fin.notes.extend(n for n in doc.notes + result.notes if not (said_tesseract and "Tesseract" in n))
     if added:
         fin.notes.append(f"figures for {added} year(s) added (unverified) by the LLM from {how}, pages "
                          + ", ".join(str(p.number) for p in doc.pages))
     add_evidence(profile, result.findings, result.measures,
                  lambda page: [Source(name="other", url=doc.url)])
     holders = {s.name.lower() for s in profile.funding.shareholders}
+    person = person_checker(profile)
     for name, stake in result.shareholders:
-        if name.lower() not in holders:
+        if name.lower() not in holders and not is_person(name, person):
             profile.funding.shareholders.append(
                 Shareholder(name=name, stake=stake, sources=[Source(name="other", url=doc.url)]))
             holders.add(name.lower())
@@ -739,12 +747,13 @@ def research_reasons(profile: CompanyProfile, *, use_llm: bool = True, accounts_
                        for f in fin._scanned]
             fin.drivers, fin.accounts_read, notes = read_reasons(
                 filings, profile.identity.name, complete, cache=accounts_cache, periods=fin.periods,
-                progress=step)
+                progress=step, names_person=person_checker(profile))
     except InformantError as e:
         fin.notes.append(f"why results changed could not be read: {e}")
         emit(progress, stage, "failed", str(e))
         return
     fin.notes.extend(notes)
+    profile.drop_inapplicable_figures()  # a bank's or insurer's reasons lose inapplicable metrics
     emit(progress, stage, "done", f"{len(fin.drivers)} reason(s) from {len(fin.accounts_read)} filing(s)",
          reasons=len(fin.drivers), filings=len(fin.accounts_read))
 
@@ -789,7 +798,8 @@ def research_parent_reasons(profile: CompanyProfile, *, use_llm: bool = True, ac
                        for p in chosen]
             fin.parent_drivers, fin.parent_accounts_read, notes = read_parent_reasons(
                 filings, profile.identity.name, complete, cache=accounts_cache, periods=fin.periods,
-                previous_names=[n.name for n in profile.identity.previous_names], progress=step)
+                previous_names=[n.name for n in profile.identity.previous_names], progress=step,
+                names_person=person_checker(profile))
     except InformantError as e:
         fin.notes.append(f"the parent's reasons could not be read: {e}")
         emit(progress, stage, "failed", str(e))

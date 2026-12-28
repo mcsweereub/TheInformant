@@ -570,16 +570,27 @@ def report_candidates(links: list[tuple[str, str]], year: int) -> list[tuple[int
     return scored
 
 
-def verify_report(texts: list[str], company_name: str, made_up: date) -> bool:
-    """The report must name the company and its exact year-end date."""
+def _registered_words(text: str) -> str:
+    """For finding a registered name however its suffix is written."""
+    flat = " ".join(re.findall(r"[a-z0-9]+", text.lower()))
+    return f" {flat} ".replace(" public limited company ", " plc ").replace(" limited ", " ltd ")
+
+
+def verify_report(texts: list[str], company_name: str, made_up: date, *, owned: bool = False) -> bool:
+    """The report must name the company and its exact year-end date. For a company with a
+    parent (`owned`) that isn't enough: the group's report names its subsidiaries too, and its
+    figures must not pass for this company's. Its full registered name must be up front."""
     head = "\n".join(texts[:40] + texts[-60:]).lower()
     core = core_name(company_name)
+    if owned and _registered_words(company_name) not in _registered_words("\n".join(texts[:5])):
+        return False
     return bool(core) and core.split()[0] in head and \
         any(form.lower() in head for form in date_forms(made_up))
 
 
 def find_annual_report(crawler, *, company_name: str, made_up: date, website: str | None,
-                       seed_links: list[tuple[str, str]], http: httpx.Client) -> tuple[str, list[str]] | None:
+                       seed_links: list[tuple[str, str]], http: httpx.Client,
+                       owned: bool = False) -> tuple[str, list[str]] | None:
     """Look for the text PDF of the annual report for the year ending `made_up`.
     Returns (url, page texts) or None."""
     brand_words = set(core_name(company_name).split()) | ({_brand(website)} if website else set())
@@ -619,7 +630,7 @@ def find_annual_report(crawler, *, company_name: str, made_up: date, website: st
         if resp.status_code != 200 or not content.startswith(b"%PDF"):
             continue
         texts = pdf_page_texts(content)
-        if has_text_layer(texts) and verify_report(texts, company_name, made_up):
+        if has_text_layer(texts) and verify_report(texts, company_name, made_up, owned=owned):
             return url, texts
     return None
 
@@ -739,7 +750,7 @@ def narrative_document(data: bytes, *, cache=None, cache_key: str = "", workers:
 def get_accounts_document(client: CompaniesHouseClient, number: str, company_name: str, *,
                           crawler=None, website: str | None = None,
                           seed_links: list[tuple[str, str]] | None = None, cache=None,
-                          progress=None, search=None) -> AccountsDocument | None:
+                          progress=None, search=None, owned: bool = False) -> AccountsDocument | None:
     """The pages of the latest accounts worth reading, or None if the latest accounts
     are already machine-readable (iXBRL) or nothing could be read."""
     item = latest_accounts_filing(client, number)
@@ -756,7 +767,8 @@ def get_accounts_document(client: CompaniesHouseClient, number: str, company_nam
             progress("Looking for the company's own annual report")
         with safe_client(timeout=60) as http:
             found = find_annual_report(crawler, company_name=company_name, made_up=made_up,
-                                       website=website, seed_links=seed_links or [], http=http)
+                                       website=website, seed_links=seed_links or [], http=http,
+                                       owned=owned)
             if found is None and search is not None:
                 # Not linked from anywhere we looked: ask web search for it.
                 if progress:
@@ -766,7 +778,7 @@ def get_accounts_document(client: CompaniesHouseClient, number: str, company_nam
                 if results:
                     found = find_annual_report(
                         crawler, company_name=company_name, made_up=made_up, website=website,
-                        seed_links=[(r.url, r.title) for r in results], http=http)
+                        seed_links=[(r.url, r.title) for r in results], http=http, owned=owned)
         if found is not None:
             url, texts = found
             return AccountsDocument("annual_report", url, made_up, item.get("date"), len(texts),

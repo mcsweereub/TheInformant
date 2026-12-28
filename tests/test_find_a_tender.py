@@ -147,7 +147,7 @@ def test_an_award_on_both_sources_is_listed_once(index):
     section = fetch_contracts(NAME, company_number=NUMBER, find_a_tender=store)
     assert section.found == 2 and section.sole_supplier_value == 1600
     assert [s.name for s in section.items[1].sources] == ["contracts_finder", "find_a_tender"]
-    assert section.items[1].url.endswith("/cf1") and section.items[1].reference is None
+    assert section.items[1].url.endswith("/cf1") and section.items[1].reference == "a/1"
     assert section.items[0].reference == "b/1" and section.items[0].value_includes_vat
     assert section.top_buyers == {"Home Office": 2}
     assert [s.name for s in section.sources] == ["contracts_finder", "find_a_tender"]

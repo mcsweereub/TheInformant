@@ -171,6 +171,13 @@ class Filings(Sourced):
     recent: list[Filing] = Field(default_factory=list)
 
 
+PERIOD_FIGURES = ("turnover", "total_income", "insurance_revenue", "gross_written_premiums",
+                  "customer_deposits", "gross_profit", "operating_profit", "profit_before_tax", "profit_loss",
+                  "fixed_assets", "current_assets", "debtors", "cash", "net_current_assets",
+                  "total_assets_less_current_liabilities", "net_assets", "equity", "total_assets",
+                  "employees")
+
+
 class FinancialPeriod(BaseModel):
     """One accounting period, from the filed accounts or the company's annual report.
 
@@ -990,6 +997,15 @@ class CompanyProfile(BaseModel):
         after each step that adds figures."""
         fin = self.financials
         drop = NOT_APPLICABLE[self.sector]
+        # Before 0.19, figures read from PDFs had no check and weren't marked.
+        if tuple(int(x) for x in self.schema_version.split(".")[:2]) < (0, 19):
+            for period in fin.periods:
+                if period.method in ("ocr", "annual_report"):
+                    period.unverified = [n for n in PERIOD_FIGURES if getattr(period, n) is not None]
+        for driver in fin.drivers:  # a bank's "revenue" is not a charted turnover
+            driver.metrics = [m for m in driver.metrics if m not in drop]
+        if any(p.turnover is not None for p in fin.periods):  # a later step found one
+            fin.notes = [n for n in fin.notes if not n.startswith("no turnover figure")]
         for period in fin.periods:
             for name in drop:
                 setattr(period, name, None)

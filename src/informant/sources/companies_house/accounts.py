@@ -21,7 +21,7 @@ from typing import Any
 
 from bs4 import BeautifulSoup
 
-from ...schema import FinancialPeriod, Financials, ParentAccounts, ScannedFiling
+from ...schema import PERIOD_FIGURES, FinancialPeriod, Financials, ParentAccounts, ScannedFiling
 from ..donations import political_statement
 from .client import CompaniesHouseClient, CompaniesHouseError
 from .mapping import filing_document_url, source
@@ -303,11 +303,6 @@ def fetch_financials(client: CompaniesHouseClient, number: str, cache=None,
 
 # --- combining figures from several sources --------------------------------------------------
 
-PERIOD_FIGURES = ("turnover", "total_income", "insurance_revenue", "gross_written_premiums",
-                  "customer_deposits", "gross_profit", "operating_profit", "profit_before_tax", "profit_loss",
-                  "fixed_assets", "current_assets", "debtors", "cash", "net_current_assets",
-                  "total_assets_less_current_liabilities", "net_assets", "equity", "total_assets",
-                  "employees")
 # Two sources can date the same year end a few days apart (52/53-week years).
 SAME_YEAR_DAYS = 10
 

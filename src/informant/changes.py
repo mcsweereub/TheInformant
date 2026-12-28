@@ -18,7 +18,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
-from .schema import CompanyProfile, FinancialPeriod
+from .schema import CompanyProfile
 from .sectors import HEADLINE
 
 Kind = Literal["added", "removed", "changed"]
@@ -48,15 +48,6 @@ def _money(v: float | None) -> str:
     if v >= 1_000_000:
         return f"{sign}£{v / 1_000_000:.2f}m"
     return f"{sign}£{v / 1_000:.0f}k" if v >= 1_000 else f"{sign}£{v:.0f}"
-
-
-def _trusted(profile: CompanyProfile, period: FinancialPeriod) -> FinancialPeriod:
-    """The figures of a saved period that can be relied on. Before schema 0.19, figures read
-    from PDFs had no check and weren't marked."""
-    old_schema = tuple(int(x) for x in profile.schema_version.split(".")[:2]) < (0, 19)
-    if old_schema and period.method in ("ocr", "annual_report"):
-        return FinancialPeriod(period_end=period.period_end)
-    return period.verified()
 
 
 class _Differ:
@@ -147,7 +138,7 @@ def compare(old: CompanyProfile, new: CompanyProfile) -> Comparison:
     # --- registry depth --------------------------------------------------------------------
     if d.checked("financials", lambda p: p.financials.sources):
         # Unverified figures are left out on both sides: a misread isn't a restatement.
-        old_periods = {p.period_end: _trusted(old, p) for p in old.financials.periods}
+        old_periods = {p.period_end: p.verified() for p in old.financials.periods}
         headline = HEADLINE[new.sector]
         for period in [p.verified() for p in new.financials.periods]:
             before = old_periods.get(period.period_end)
@@ -201,11 +192,15 @@ def compare(old: CompanyProfile, new: CompanyProfile) -> Comparison:
         d.value("lei", "LEI parent", lambda p: (p.lei.ultimate_parent or p.lei.direct_parent or None)
                 and (p.lei.ultimate_parent or p.lei.direct_parent).name)
     if d.checked("public_contracts", lambda p: p.public_contracts.searched_for):
-        d.items("public_contracts", lambda p: p.public_contracts.items,
-                lambda c: c.reference or c.url or c.title,
-                lambda c: f"{c.awarded_on} {c.buyer}: {c.title[:80]}"
-                + (f" ({_money(c.value)})" if c.value else ""), added="new contract award",
-                report_removed=False)
+        # An award listed by both sources carries two ids, and either may be the one seen last
+        # time: it is new only if neither was.
+        def ids(c) -> set[str]:
+            return {x for x in (c.reference, c.url) if x} or {c.title}
+        seen = set().union(*(ids(c) for c in old.public_contracts.items))
+        for c in new.public_contracts.items:
+            if not ids(c) & seen:
+                line = f"{c.awarded_on} {c.buyer}: {c.title[:80]}" + (f" ({_money(c.value)})" if c.value else "")
+                d.add("public_contracts", "added", f"new contract award: {line}", after=line)
     if d.checked("political_donations", lambda p: p.political_donations.searched_for):
         d.items("political_donations", lambda p: p.political_donations.items, lambda x: x.reference,
                 lambda x: f"{x.accepted_on} {_money(x.value)} to {x.recipient}",
