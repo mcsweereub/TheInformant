@@ -70,7 +70,7 @@ gross_written_premiums: "gross premiums written" or "gross written premiums", if
 Also give profit_before_tax, profit_after_tax, total_assets and net_assets (total equity, not total liabilities).
 Life insurers may print two profits before tax. For profit_before_tax take the shareholders' line, for example "profit before tax attributable to shareholders' returns". Never take the line that includes policyholders' tax, for example "profit before tax (being tax attributable to shareholders' and policyholders' returns)": if it is the only one shown, leave profit_before_tax empty. A plain "profit before tax" line that mentions neither is fine.""" + _PROMPT_END
 
-_PARENTS_GUIDE = """smallest_group_parent and largest_group_parent: the parent of the smallest, and of the largest, group for which group accounts are drawn up that include this company. Notes often say "the smallest and largest group in which the results are consolidated is that headed by ...": then give the same parent for both. For each give name, registered_office (its registered office address, or else the country it is incorporated in) and copies_from (the address where copies of its group accounts can be obtained). Leave one empty if the pages don't say it: never fill it from the ultimate parent or from an owner."""
+_PARENTS_GUIDE = """smallest_group_parent and largest_group_parent: the parent of the smallest, and of the largest, group for which group accounts are drawn up that include this company. Notes often say "the smallest and largest group in which the results are consolidated is that headed by ...": then give the same parent for both. A note may instead just say that this company is included or consolidated in the group accounts of a named parent, or that its named parent prepares them, without saying smallest or largest: give that parent as the smallest, and leave the largest empty unless the note names another. For each give name, registered_office (its registered office address, or else the country it is incorporated in) and copies_from (the address where copies of its group accounts can be obtained). Leave one empty if the pages don't say it: never fill it from the ultimate parent or from an owner."""
 
 PARENTS_PROMPT = """You read extracts from the notes to a company's accounts and record who draws up the group accounts that include it, for a personal research database. You reply with JSON only.
 
@@ -323,6 +323,9 @@ def _stated_place(value: str, words_and_numbers: set[str]) -> str | None:
     v = " ".join((value or "").split())
     if not v or echoed(v) or v.lower() in ("unknown", "none", "n/a", "not stated"):
         return None
+    # "the company's website" is no address once it is out of its sentence.
+    if re.search(r"\bweb ?site\b", v, re.I) and not re.search(r"\w\.[a-z]{2}", v, re.I):
+        return None
     parts = re.findall(r"[a-z0-9]+", v.lower())
     return v if parts and all(part in words_and_numbers for part in parts) else None
 
@@ -331,6 +334,12 @@ def _group_parent(x: ExtractedParent, text: str) -> GroupParent | None:
     """The parent the model gave, if `text` (what it read) really names it."""
     lower = text.lower()
     name = _grounded(x.name, set(re.findall(r"[a-z]{3,}", lower)), 1.0)
+    if name is None:
+        # "BP p.l.c." has no word long enough to check, so the whole name must be there.
+        whole = " ".join(x.name.split())
+        if (re.search(r"[A-Z0-9]{2}", whole) and not re.search(r"[A-Za-z]{3}", whole)
+                and re.search(rf"(?<!\w){re.escape(whole.lower())}(?!\w)", " ".join(lower.split()))):
+            name = whole
     if name is None:
         return None
     words_and_numbers = set(re.findall(r"[a-z0-9]+", lower))

@@ -1,5 +1,7 @@
 """The group accounts parents read from tagged (iXBRL) accounts. All note text is invented."""
 
+import pytest
+
 from informant import pipeline
 from informant.llm.accounts import ParentsExtraction, extract_group_parents
 from informant.llm.backends.base import Completion
@@ -152,3 +154,57 @@ def test_the_pipeline_does_nothing_without_a_note(monkeypatch):
     events = []
     pipeline.research_ixbrl_parents(profile, progress=events.append)
     assert events == []
+
+
+@pytest.mark.parametrize("sentence", [
+    "The financial statements of the company are consolidated into the financial statements of "
+    "Thistle Holdings Limited.",
+    "The company's results are consolidated in the financial statements of Thistle Holdings Limited.",
+    "The parent company Thistle Holdings Limited, prepared consolidated financial statements.",
+    "Our parent undertaking, Thistle Holdings Limited, prepares group accounts.",
+])
+def test_notes_worded_without_group_before_the_accounts(sentence):
+    r = read(f"<p>{sentence}</p>", parent("Thistle Holdings Limited"))
+    assert r.smallest_group_parent == GroupParent(name="Thistle Holdings Limited")
+
+
+def test_the_impairment_policys_smallest_group_of_assets_is_not_a_note():
+    body = ("<p>A cash-generating unit is the smallest identifiable group of assets that "
+            "includes the asset.</p>")
+    assert group_note(document(body)) is None
+
+
+def test_a_website_mentioned_without_its_address_is_not_an_address():
+    body = ("<p>The accounts are consolidated into the financial statements of Thistle plc and "
+            "are available from the company's website, or at www.thistle.example.</p>")
+    r = read(body, parent("Thistle plc", copies_from="the company's website"),
+             parent("Thistle plc", copies_from="www.thistle.example"))
+    assert r.smallest_group_parent == GroupParent(name="Thistle plc")
+    assert r.largest_group_parent.copies_from == "www.thistle.example"
+
+
+def test_a_name_with_no_long_word_must_appear_whole():
+    body = "<p>The smallest group for which group accounts are drawn up is headed by QZ p.l.c.</p>"
+    r = read(body, parent("QZ p.l.c."), parent("QX p.l.c."))
+    assert r.smallest_group_parent == GroupParent(name="QZ p.l.c.")
+    assert r.largest_group_parent is None
+
+
+def test_the_model_is_told_what_to_do_when_neither_smallest_nor_largest_is_said():
+    seen = []
+
+    def complete(system, user, schema):
+        seen.append(system)
+        return Completion(None, "test")
+
+    extract_group_parents("BRAMBLE TRADING LIMITED", "note", complete)
+    assert "give that parent as the smallest, and leave the largest empty" in seen[0]
+
+
+def test_a_passage_cached_by_an_older_pattern_is_read_again():
+    client, cache = Client({2025: ONLY_SMALLEST}), Cache()
+    fetch_financials(client, "01234567", cache)
+    del cache["https://x/2025"]["group_note_version"]
+    cache["https://x/2025"]["group_note"] = None
+    assert fetch_financials(client, "01234567", cache)._group_note
+    assert len(client.read) == 2
