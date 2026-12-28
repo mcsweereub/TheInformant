@@ -7,6 +7,9 @@ with no guesswork and no LLM.
 
 Larger companies (groups, PLCs) usually file a PDF only; those figures can't be
 read this way. They are listed for the scanned-accounts reader (../scan_backfill.py).
+
+A subsidiary may also file its parent's group accounts on its own record (type
+PARENT_ACC). Those are only listed, with a link: none of their figures are read.
 """
 
 from __future__ import annotations
@@ -17,13 +20,17 @@ from typing import Any
 
 from bs4 import BeautifulSoup
 
-from ...schema import FinancialPeriod, Financials, ScannedFiling
+from ...schema import FinancialPeriod, Financials, ParentAccounts, ScannedFiling
 from ..donations import political_statement
 from .client import CompaniesHouseClient, CompaniesHouseError
 from .mapping import filing_document_url, source
 
 IXBRL = "application/xhtml+xml"
 MAX_FILINGS = 10  # each filing carries this year and last, so 10 filings give ~11 years
+# Items asked for in the accounts category (one request). An audit-exempt subsidiary files
+# about four a year (own accounts, parent's, guarantee, agreement), so this covers 10+ years.
+HISTORY_ITEMS = 100
+_PERIOD_ENDING = re.compile(r"period ending (\d{1,2})/(\d{1,2})/(\d{4}|\d{2})\b", re.I)
 
 # Which tags feed which field. Taxonomy prefixes vary between accounting packages
 # (core:, frs-core:, uk-gaap:, ifrs-full:, ns5:...), so only the name after the
@@ -156,10 +163,55 @@ def document_text(document: str | bytes) -> str:
     return BeautifulSoup(document, "html.parser").get_text(separator=chr(10))  # one line per block
 
 
+def is_parent_accounts(item: dict) -> bool:
+    return item.get("type") == "PARENT_ACC"
+
+
 def is_accounts_filing(item: dict) -> bool:
+    """Whether the filing is the company's own accounts."""
     # The accounts category also holds AA01 (change of year end) and similar forms.
+    if is_parent_accounts(item):
+        return False
     return (item.get("description") or "").startswith(("accounts-with", "accounts-amended")) and bool(
         (item.get("links") or {}).get("document_metadata"))
+
+
+def _iso_date(value: object) -> date | None:
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+
+
+def _parent_period_end(values: dict) -> date | None:
+    """The year end of parent accounts: the register gives it only in a sentence
+    ("... period ending 31/03/25")."""
+    if made_up := _iso_date(values.get("made_up_date")):
+        return made_up
+    match = _PERIOD_ENDING.search(str(values.get("description") or ""))
+    if match is None:
+        return None
+    day, month, year = (int(g) for g in match.groups())
+    try:
+        return date(year + 2000 if year < 100 else year, month, day)
+    except ValueError:
+        return None
+
+
+def parent_accounts(number: str, items: list[dict]) -> list[ParentAccounts]:
+    """The parent's group accounts among `items` (newest first, as the register lists
+    them): one per year end, the latest filed, newest year first."""
+    chosen: dict[object, ParentAccounts] = {}
+    for n, item in enumerate(items):
+        if not is_parent_accounts(item):
+            continue
+        values = item.get("description_values") or {}
+        end = _parent_period_end(values)
+        chosen.setdefault(end or n, ParentAccounts(  # undated ones can't be told apart
+            period_end=end, filed_on=_iso_date(item.get("date")),
+            description=values.get("description"), pages=item.get("pages"),
+            document_url=filing_document_url(number, item)))
+    return sorted(chosen.values(), key=lambda p: p.period_end or date.min, reverse=True)
 
 
 def _made_up(item: dict) -> str:
@@ -179,8 +231,9 @@ def fetch_financials(client: CompaniesHouseClient, number: str, cache=None,
                      max_filings: int = MAX_FILINGS) -> Financials:
     """Read figures from the company's most recent accounts filings."""
     result = Financials(sources=[source(number, "/filing-history?category=accounts")])
-    filings = _one_per_year([f for f in client.filing_history(number, limit=30, category="accounts")
-                             if is_accounts_filing(f)])
+    items = client.filing_history(number, limit=HISTORY_ITEMS, category="accounts")
+    result.parent_accounts = parent_accounts(number, items)
+    filings = _one_per_year([f for f in items if is_accounts_filing(f)])
     if not filings:
         result.notes.append("no accounts have been filed yet")
         return result

@@ -74,6 +74,10 @@ All of this is exact registry data: no LLM, no scraping, about 4 seconds per com
 - **Filed accounts** (`financials`): turnover, profit, net assets, cash and employees,
   read from the figures tagged in the filed accounts (iXBRL), from up to 10 filings (about
   11 years). Small companies often file no profit and loss account, so turnover may be absent.
+- **The parent's group accounts** (`financials.parent_accounts`): a subsidiary excused its own
+  audit files its parent's consolidated accounts under its own number. They are listed by year end
+  with a link and labelled as the parent's. No figures or reasons are read from them, so nothing of
+  the group's is mixed into the company's own. See [docs/parent-accounts.md](docs/parent-accounts.md).
 - **Banks and insurers** have no turnover, so they get their own figures, and neither turnover
   nor cash is shown. They are recognised by SIC code (bank 64191; insurer 65110, 65120, 65201,
   65202; not insurance brokers). Profit is always statutory, never "adjusted" or "underlying".

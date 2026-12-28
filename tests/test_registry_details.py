@@ -27,7 +27,14 @@ from informant.schema import (
     PreviousName,
 )
 from informant.sources.companies_house import BASE_URL, CompaniesHouseClient, RawCompany
-from informant.sources.companies_house.accounts import fetch_financials, parse_ixbrl, parse_number
+from informant.sources.companies_house.accounts import (
+    fetch_financials,
+    is_accounts_filing,
+    is_parent_accounts,
+    parent_accounts,
+    parse_ixbrl,
+    parse_number,
+)
 from informant.sources.companies_house.capital import fetch_capital, map_charges
 from informant.sources.companies_house.ownership import trace_ownership
 from informant.sources.companies_house.related import fetch_related
@@ -467,7 +474,7 @@ def test_full_lookup_fills_every_registry_section(full_registry):
     data = json.loads(result.stdout)
     p = data["profile"]
 
-    assert p["schema_version"] == "0.22.0"
+    assert p["schema_version"] == "0.23.0"
     assert p["financials"]["periods"][0]["net_assets"] == 6_184_992
     assert p["capital"]["events"][0]["kind"] == "allotment"
     assert p["charges"]["outstanding"] == 1 and p["identity"]["has_charges"] is True
@@ -510,3 +517,69 @@ def test_basic_depth_skips_extra_calls_and_bad_value_is_rejected(full_registry):
 
     bad = CliRunner().invoke(cli.app, ["lookup", N, "--json", "--registry", "everything"])
     assert bad.exit_code == 3
+
+
+# --- the parent's group accounts on a subsidiary's record ------------------------------
+
+
+def parent_item(ending: str, filed: str, doc_id: str) -> dict:
+    """PARENT_ACC as the register files it: description "legacy", the sentence in the values."""
+    return {"date": filed, "type": "PARENT_ACC", "category": "accounts", "description": "legacy",
+            "description_values": {"description": "Consolidated accounts of parent company for "
+                                                  f"subsidiary company period ending {ending}"},
+            "pages": 43, "paper_filed": True, "transaction_id": f"p{doc_id}",
+            "links": {"document_metadata": f"{DOC}/{doc_id}"}}
+
+
+def exempt_history(years: int) -> list[dict]:
+    """An audit-exempt subsidiary's accounts category, newest first: four items a year."""
+    items = []
+    for year in range(2025, 2025 - years, -1):
+        filed = f"{year}-12-15"
+        items += [accounts_item(f"{year}-03-31", filed, f"own{year}"),
+                  parent_item(f"31/03/{year % 100:02d}", filed, f"par{year}"),
+                  {"date": filed, "type": "GUARANTEE2", "category": "accounts", "description": "legacy"},
+                  {"date": filed, "type": "AGREEMENT2", "category": "accounts", "description": "legacy"}]
+    return items
+
+
+@respx.mock
+def test_parent_accounts_are_listed_apart_and_older_own_accounts_still_read():
+    fake = FakeRegistry(accounts=exempt_history(10))
+
+    def paged(request: httpx.Request) -> httpx.Response:  # honour the page size, as the API does
+        start = int(request.url.params["start_index"])
+        size = int(request.url.params["items_per_page"])
+        items = fake.by_category["accounts"]
+        return httpx.Response(200, json={"items": items[start:start + size], "total_count": len(items)})
+
+    respx.get(f"{BASE_URL}/company/{N}/filing-history").mock(side_effect=paged)
+    for year in range(2025, 2015, -1):
+        fake.pdf_document(f"own{year}")
+    # No route for any parent document: asking for one would fail the test.
+    with client() as ch:
+        fin = fetch_financials(ch, N)
+
+    assert [str(f.made_up) for f in fin._scanned] == [f"{y}-03-31" for y in range(2025, 2015, -1)]
+    assert not any("par" in f.meta_url for f in fin._scanned)
+    assert fin.periods == []
+    assert [str(p.period_end) for p in fin.parent_accounts] == [f"{y}-03-31" for y in range(2025, 2015, -1)]
+    newest = fin.parent_accounts[0]
+    assert str(newest.filed_on) == "2025-12-15" and newest.pages == 43
+    assert "ppar2025/document" in newest.document_url
+    assert newest.description.startswith("Consolidated accounts of parent company")
+
+
+def test_parent_accounts_one_per_year_and_undated_ones_kept():
+    items = [parent_item("31/12/2024", "2025-09-01", "amended"),
+             parent_item("31/12/24", "2025-07-29", "first"),
+             parent_item("unknown", "2024-07-01", "x"), parent_item("31/02/23", "2023-07-01", "y")]
+    held = parent_accounts(N, items)
+    assert [str(p.period_end) for p in held] == ["2024-12-31", "None", "None"]
+    assert "pamended" in held[0].document_url
+
+
+def test_parent_accounts_are_never_the_companys_own():
+    # Matched on the type, whatever the description says.
+    item = parent_item("31/03/25", "2025-12-15", "p") | {"description": "accounts-with-accounts-type-group"}
+    assert is_parent_accounts(item) and not is_accounts_filing(item)
