@@ -15,6 +15,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, BeforeValidator, Field
 
+from ..sectors import Sector
+
 from .backends.base import CompleteFn
 from .evidence import (
     FINDINGS_GUIDE,
@@ -43,19 +45,29 @@ def _known_unit(value):
 
 Unit = Annotated[Literal["units", "thousands", "millions", "billions"], BeforeValidator(_known_unit)]
 SCALE = {"units": 1, "thousands": 1_000, "millions": 1_000_000, "billions": 1_000_000_000}
-FIGURE_FIELDS = ("turnover", "gross_profit", "operating_profit", "profit_before_tax",
-                 "profit_after_tax", "total_assets", "net_assets", "cash")
 MAX_CHARS = 14_000  # per call, for a local model
 CLAUDE_MAX_CHARS = 90_000
 
-FIGURES_PROMPT = """You read pages from a company's annual report and copy out its headline figures for a personal research database. You reply with JSON only.
+_PROMPT_START = """You read pages from a company's annual report and copy out its headline figures for a personal research database. You reply with JSON only.
 
 For the current year and the previous year (the two columns most statements show), give:
 period_end: the year-end date as written, e.g. "27 December 2025".
 currency: the three-letter code, for example GBP, USD or EUR.
 unit: the unit in the column heading: units, thousands (£000 or £'000) or millions (£m).
-turnover (revenue; for a bank, total income), gross_profit, operating_profit, profit_before_tax, profit_after_tax, total_assets, net_assets (total equity), cash (cash and cash equivalents).
-Copy each figure exactly as printed in its column, keeping brackets for negative numbers, for example "1,509.9" or "(12.3)". If the group (consolidated) and the parent company are both shown, use the group figures. Leave a figure empty if the pages don't show it. Never calculate a figure yourself."""
+"""
+_PROMPT_END = """
+Copy each figure exactly as printed in its column, keeping brackets for negative numbers, for example "1,509.9" or "(12.3)". If the group (consolidated) and the parent company are both shown, use the group figures. Always take the statutory figures, never "adjusted", "underlying" or "excluding" ones. Leave a figure empty if the pages don't show it. Never calculate a figure yourself."""
+
+FIGURES_PROMPT = _PROMPT_START + "turnover (revenue), gross_profit, operating_profit, profit_before_tax, profit_after_tax, total_assets, net_assets (total equity), cash (cash and cash equivalents)." + _PROMPT_END
+
+BANK_FIGURES_PROMPT = _PROMPT_START + """This company is a bank.
+total_income: the line "total income" or "total operating income", which is after interest paid. Never use "revenue", "interest income" or "interest receivable": those are before interest paid. Use "net operating income" only if it comes before the impairment charge.
+Also give profit_before_tax, profit_after_tax, total_assets, net_assets (total equity, not total liabilities) and customer_deposits ("customer accounts", "customer deposits" or "deposits from customers"; never deposits by or from banks).""" + _PROMPT_END
+
+INSURER_FIGURES_PROMPT = _PROMPT_START + """This company is an insurer.
+insurance_revenue: the line "insurance revenue", if the pages show it.
+gross_written_premiums: "gross premiums written" or "gross written premiums", if the pages show it. It is a different measure from insurance revenue: never put one in the other's place, and don't use net or earned premiums for either.
+Also give profit_before_tax, profit_after_tax, total_assets and net_assets (total equity, not total liabilities).""" + _PROMPT_END
 
 FACTS_PROMPT = """You read pages from a company's annual report and record facts about the company for a personal research database. You reply with JSON only.
 
@@ -68,10 +80,13 @@ substantial_shareholders: organisations the report lists as holding notable stak
 """ + FINDINGS_GUIDE
 
 
-class ExtractedYear(BaseModel):
+class _Year(BaseModel):
     period_end: str
     currency: str
     unit: Unit
+
+
+class ExtractedYear(_Year):
     turnover: str
     gross_profit: str
     operating_profit: str
@@ -82,8 +97,39 @@ class ExtractedYear(BaseModel):
     cash: str
 
 
+class BankYear(_Year):
+    total_income: str
+    profit_before_tax: str
+    profit_after_tax: str
+    total_assets: str
+    net_assets: str
+    customer_deposits: str
+
+
+class InsurerYear(_Year):
+    insurance_revenue: str
+    gross_written_premiums: str
+    profit_before_tax: str
+    profit_after_tax: str
+    total_assets: str
+    net_assets: str
+
+
 class FiguresExtraction(BaseModel):
     years: Annotated[list[ExtractedYear], Field(max_length=2)]
+
+
+class BankFigures(BaseModel):
+    years: Annotated[list[BankYear], Field(max_length=2)]
+
+
+class InsurerFigures(BaseModel):
+    years: Annotated[list[InsurerYear], Field(max_length=2)]
+
+
+# Each kind of company is only asked for the figures that apply to it.
+_FIGURES = {None: (FIGURES_PROMPT, FiguresExtraction), "bank": (BANK_FIGURES_PROMPT, BankFigures),
+            "insurer": (INSURER_FIGURES_PROMPT, InsurerFigures)}
 
 
 class StakeHolder(BaseModel):
@@ -238,7 +284,8 @@ def _pages_text(pages, topics: tuple[str, ...] | None, limit: int = MAX_CHARS) -
 
 
 def extract_accounts(company_name: str, pages, made_up: date | None,
-                     complete: CompleteFn, *, max_chars: int = MAX_CHARS) -> AccountsResult:
+                     complete: CompleteFn, *, max_chars: int = MAX_CHARS,
+                     sector: Sector | None = None) -> AccountsResult:
     result = AccountsResult()
     if not pages:
         return result
@@ -249,9 +296,10 @@ def extract_accounts(company_name: str, pages, made_up: date | None,
     # Page text without commas and spaces, so "1,509.9" and "1509.9" both match.
     compact_all = re.sub(r"[,\s]", "", "\n".join(p.text for p in pages))
 
-    c = complete(FIGURES_PROMPT,
+    prompt, schema = _FIGURES[sector]
+    c = complete(prompt,
                  f"Company: {company_name}\n\nPages:\n\n{figure_text}\n\n=== END OF PAGES\n\n"
-                 "Now copy out the headline figures as JSON.", FiguresExtraction)
+                 "Now copy out the headline figures as JSON.", schema)
     result.model = c.model
     if c.data is None:
         result.notes.append(f"figures not read: {c.notes[-1] if c.notes else 'no result'}")
@@ -268,7 +316,7 @@ def extract_accounts(company_name: str, pages, made_up: date | None,
             scale = SCALE.get(year.unit, 1)
             period: dict = {"period_end": end.isoformat(),
                             "currency": currency_code(year.currency)}
-            for name in FIGURE_FIELDS:
+            for name in type(year).model_fields.keys() - _Year.model_fields.keys():
                 raw = getattr(year, name)
                 value = parse_figure(raw)
                 if value is None:

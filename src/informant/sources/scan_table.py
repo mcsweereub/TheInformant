@@ -291,6 +291,17 @@ LABELS: dict[str, list[re.Pattern[str]]] = {
         r"^(group )?statutory (turnover|revenue)",
         r"^(group |total )?(turnover|revenue|sales)\b(?!.*(cost|share|joint))",
         r"^total (operating )?income\b", r"^net (operating )?income\b", r"^income$"),
+    # Banks. "Revenue" is deliberately absent: it can include all interest received.
+    "total_income": _patterns(
+        r"^(group )?(statutory )?total (operating )?income$",
+        r"^(group )?(statutory )?net operating income$"),
+    "customer_deposits": _patterns(
+        r"^customer (accounts|deposits)$", r"^deposits (from|by) customers$",
+        r"^(amounts )?(due|owed) to customers$"),
+    # Insurers. Two different measures, each with its own labels.
+    "insurance_revenue": _patterns(r"^(group )?(total )?insurance revenue$"),
+    "gross_written_premiums": _patterns(
+        r"^(total )?gross (premiums? written|written premiums?)$"),
     "operating_profit": _patterns(
         r"^(group )?(statutory )?(operating|trading) (\(loss\)/|\(loss\) ?/ ?)?(profit|loss)(/\(loss\))?\b(?!.*before (exceptional|amort))",
         r"^(profit|loss)( ?/ ?\(?(profit|loss)\)?)? from operations"),
@@ -312,7 +323,8 @@ LABELS: dict[str, list[re.Pattern[str]]] = {
         r"^cash (at bank|and cash equivalents|in hand)", r"^cash$", r"^cash and short[- ]term deposits",
         r"^cash and balances at central banks?"),
 }
-STATEMENT_OF = {"turnover": "pl", "operating_profit": "pl", "profit_before_tax": "pl",
+STATEMENT_OF = {"total_income": "pl", "insurance_revenue": "pl", "gross_written_premiums": "pl",
+                "customer_deposits": "bs", "turnover": "pl", "operating_profit": "pl", "profit_before_tax": "pl",
                 "profit_after_tax": "pl", "net_assets": "bs", "cash": "bs"}
 
 
@@ -321,12 +333,20 @@ def _clean_label(label: str) -> str:
     return re.sub(r"[^A-Za-z()/' ]", " ", label).strip()
 
 
+# A company's own version of a figure, not the accounts'.
+_NOT_STATUTORY = re.compile(r"underlying|adjust|excluding|before\s*tax(ation)?\s*and\b", re.I)
+
+
 def pick(table: Table, figure: str) -> list[Row]:
     """Rows whose label matches, best pattern first, top of page first."""
     hits = []
     for rank, pattern in enumerate(LABELS[figure]):
         for row in table.rows:
-            if row.values and pattern.search(_clean_label(row.label)):
+            label = _clean_label(row.label)
+            if row.values and pattern.search(label) and not _NOT_STATUTORY.search(label):
+                if figure == "total_income" and re.search(r"net\s*operating", label, re.I) \
+                        and any(r.y < row.y and re.search("impairment", r.label, re.I) for r in table.rows):
+                    continue  # after bad debts have come off: not the top line
                 hits.append((rank, row.y, row))
     hits.sort(key=lambda h: (h[0], h[1]))
     out: list[Row] = []

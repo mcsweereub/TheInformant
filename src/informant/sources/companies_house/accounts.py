@@ -247,7 +247,8 @@ def fetch_financials(client: CompaniesHouseClient, number: str, cache=None,
 
 # --- combining figures from several sources --------------------------------------------------
 
-PERIOD_FIGURES = ("turnover", "gross_profit", "operating_profit", "profit_before_tax", "profit_loss",
+PERIOD_FIGURES = ("turnover", "total_income", "insurance_revenue", "gross_written_premiums",
+                  "customer_deposits", "gross_profit", "operating_profit", "profit_before_tax", "profit_loss",
                   "fixed_assets", "current_assets", "debtors", "cash", "net_current_assets",
                   "total_assets_less_current_liabilities", "net_assets", "equity", "total_assets",
                   "employees")

@@ -185,6 +185,11 @@ MUST = {
     "cf": re.compile(r"cash (and cash equivalents|at bank)", re.I),
 }
 _GROUP = re.compile(r"consolidated|group", re.I)
+# A bank's or insurer's profit and loss account needn't say turnover or revenue.
+SECTOR_PL = {
+    "bank": re.compile(r"(total (operating )?income|interest (income|receivable))[\s\S]*before (income )?tax", re.I),
+    "insurer": re.compile(r"(insurance revenue|premiums)[\s\S]*before (income )?tax", re.I),
+}
 
 
 def restatement_note(heading_line: str, text: str) -> bool:
@@ -205,9 +210,10 @@ def heading(text: str, pattern: re.Pattern[str]) -> str | None:
     return None
 
 
-def choose(texts: list[str]) -> dict[str, list[int]]:
+def choose(texts: list[str], sector: str | None = None) -> dict[str, list[int]]:
     """For each statement, up to three candidate pages (0-based), best first."""
     chosen: dict[str, list[int]] = {}
+    must = {**MUST, "pl": SECTOR_PL.get(sector, MUST["pl"])}
     for topic, pattern in TOPICS.items():
         scored = []
         for i, t in enumerate(texts):
@@ -217,14 +223,14 @@ def choose(texts: list[str]) -> dict[str, list[int]]:
             figures = len(_NUMBER.findall(t))
             if figures < 12:
                 continue
-            scored.append((not restatement_note(h, t), 1 if MUST[topic].search(t) else 0,
+            scored.append((not restatement_note(h, t), 1 if must[topic].search(t) else 0,
                            2 if _GROUP.search(h) else 1, figures, i))
         scored.sort(reverse=True)
         chosen[topic] = [i for *_, i in scored[:3]]
     return chosen
 
 
-def find_pages(pdf: ScanPdf, workers: int) -> dict[str, list[int]]:
+def find_pages(pdf: ScanPdf, workers: int, sector: str | None = None) -> dict[str, list[int]]:
     """A quick read of every page. Note the measured code uses Tesseract's default page
     segmentation (psm 3) here, not psm 6."""
     import pytesseract
@@ -248,9 +254,9 @@ def find_pages(pdf: ScanPdf, workers: int) -> dict[str, list[int]]:
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         texts = list(pool.map(quick, range(len(pdf))))
-        chosen = choose(texts)
+        chosen = choose(texts, sector)
         if not chosen["pl"] or not chosen["bs"]:  # white-on-black headings? look again
             again = list(pool.map(lambda n: quick(n, invert=True), range(len(pdf))))
-            second = choose([b or a for a, b in zip(texts, again, strict=True)])
+            second = choose([b or a for a, b in zip(texts, again, strict=True)], sector)
             chosen = {k: chosen[k] or second[k] for k in chosen}
     return chosen

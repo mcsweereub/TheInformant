@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date
 
+from ..sectors import NOT_APPLICABLE, Sector
 from .scan_ocr import (
     RAPID_WIDTH,
     ScanPdf,
@@ -26,10 +27,16 @@ from .scan_ocr import (
     tesseract_words,
     words_with_inverted_boxes,
 )
-from .scan_table import figures_from, parse_number, parse_table, pick
+from .scan_table import STATEMENT_OF, figures_from, parse_number, parse_table, pick
 
 VERSION = 1  # bump when the reading rules change, so cached readings are redone
-WANTED = {"pl": ("turnover", "profit_before_tax"), "bs": ("net_assets", "cash"), "cf": ()}
+# The headline figures to look for on each statement, by kind of company.
+WANTED = {
+    None: {"pl": ("turnover", "profit_before_tax"), "bs": ("net_assets", "cash"), "cf": ()},
+    "bank": {"pl": ("total_income", "profit_before_tax"), "bs": ("net_assets", "customer_deposits"), "cf": ()},
+    "insurer": {"pl": ("insurance_revenue", "gross_written_premiums", "profit_before_tax"),
+                "bs": ("net_assets",), "cf": ()},
+}
 SCHEMA_FIELD = {"profit_after_tax": "profit_loss"}
 # psm 4 and 6 share a recogniser: their agreeing proves nothing. Order = order of preference.
 ENGINES = ("tess4", "tess6", "rapid")
@@ -79,27 +86,27 @@ def _table(pdf: ScanPdf, number: int, engine: str, wanted: tuple[str, ...]):
     return table, words
 
 
-def read_filing(pdf: ScanPdf, pages: dict[str, list[int]], engine: str) -> dict:
+def read_filing(pdf: ScanPdf, pages: dict[str, list[int]], engine: str,
+                sector: Sector | None = None) -> dict:
     """{"currency": "GBP", "readings": {"turnover/cur": {...}, ...}}"""
     tables, page_of, seen = {}, {}, []
     for statement in ("pl", "bs", "cf"):
         for number in pages.get(statement, [])[:2]:
-            table, words = _table(pdf, number, engine, WANTED[statement])
+            wanted = WANTED[sector][statement]
+            table, words = _table(pdf, number, engine, wanted)
             if table is None:
                 continue
-            good = not WANTED[statement] or any(pick(table, f) for f in WANTED[statement])
+            good = not wanted or any(pick(table, f) for f in wanted)
             if statement not in tables or good:
                 tables[statement], page_of[statement] = table, number + 1
             if good:
                 seen.extend(words)
                 break
     readings = {}
-    statement_of = {"turnover": "pl", "operating_profit": "pl", "profit_before_tax": "pl",
-                    "profit_after_tax": "pl", "net_assets": "bs", "cash": "bs"}
     for (name, slot), f in figures_from(tables).items():
         value = f.value if f.value is not None and f.value == f.value else None  # NaN: no unit
         readings[f"{name}/{slot}"] = {"value": value, "raw": f.raw, "checks": f.checks,
-                                      "failed": f.failed, "page": page_of.get(statement_of[name]),
+                                      "failed": f.failed, "page": page_of.get(STATEMENT_OF[name]),
                                       "unsure": f.unsure}
     return {"currency": currency_of(seen), "readings": readings}
 
@@ -250,9 +257,13 @@ def combine(filings: list[dict], skip: frozenset[str] = frozenset()) -> tuple[li
 
 
 def backfill(filings: list[Filing], *, cache=None, progress: Callable[[str], None] | None = None,
-             skip: frozenset[str] = frozenset(), workers: int | None = None) -> tuple[list[dict], list[str]]:
-    """Read all the scanned filings (newest first). `skip`: figures that don't apply, e.g.
-    {"turnover", "cash"} for banks and insurers. Returns (periods, notes)."""
+             sector: Sector | None = None, workers: int | None = None) -> tuple[list[dict], list[str]]:
+    """Read all the scanned filings (newest first). `sector` ("bank", "insurer" or None)
+    decides which figures are looked for. Returns (periods, notes)."""
+    skip = NOT_APPLICABLE[sector]
+    # Banks and insurers are read by different rules, so they're cached apart; other
+    # companies keep the readings they already have.
+    suffix = f"#scan{VERSION}" + (f"-{sector}" if sector else "")
     say = progress or (lambda _: None)
     # capped: each worker is a Tesseract process holding a full page
     workers = workers or max(2, min(12, (os.cpu_count() or 4) - 1))
@@ -261,7 +272,7 @@ def backfill(filings: list[Filing], *, cache=None, progress: Callable[[str], Non
 
     def store(s: dict) -> None:
         if cache is not None:
-            cache.put(f"{s['filing'].key}#scan{VERSION}", {"pages": s["pages"], "engines": s["engines"]})
+            cache.put(f"{s['filing'].key}{suffix}", {"pages": s["pages"], "engines": s["engines"]})
 
     def read(s: dict, engines: list[str]) -> None:
         todo = [e for e in engines if e not in s["engines"]]
@@ -269,12 +280,12 @@ def backfill(filings: list[Filing], *, cache=None, progress: Callable[[str], Non
             return
         pdf = ScanPdf(s["filing"].load())
         if s["pages"] is None:
-            s["pages"] = find_pages(pdf, workers)
+            s["pages"] = find_pages(pdf, workers, sector)
         if "rapid" in todo:  # RapidOCR uses all cores itself
-            s["engines"]["rapid"] = read_filing(pdf, s["pages"], "rapid")
+            s["engines"]["rapid"] = read_filing(pdf, s["pages"], "rapid", sector)
             todo.remove("rapid")
         with ThreadPoolExecutor(max_workers=max(1, len(todo))) as pool:
-            for engine, result in zip(todo, pool.map(lambda e: read_filing(pdf, s["pages"], e), todo),
+            for engine, result in zip(todo, pool.map(lambda e: read_filing(pdf, s["pages"], e, sector), todo),
                                       strict=True):
                 s["engines"][engine] = result
         store(s)
@@ -294,7 +305,7 @@ def backfill(filings: list[Filing], *, cache=None, progress: Callable[[str], Non
 
     for n, filing in enumerate(filings, 1):
         say(f"Reading scanned accounts to {filing.made_up} ({n} of {len(filings)})")
-        cached = cache.get(f"{filing.key}#scan{VERSION}") if cache is not None else None
+        cached = cache.get(f"{filing.key}{suffix}") if cache is not None else None
         s = {"filing": filing, "pages": (cached or {}).get("pages"), "engines": (cached or {}).get("engines", {})}
         try:
             read(s, ["tess4", "tess6"])
@@ -308,8 +319,11 @@ def backfill(filings: list[Filing], *, cache=None, progress: Callable[[str], Non
     for i, s in enumerate(state):
         found = {key for result in s["engines"].values()
                  for key, reading in result["readings"].items() if reading["value"] is not None}
-        if any(f"{name}/cur" not in found for names in WANTED.values() for name in names
-               if name not in skip):
+        wanted = [name for names in WANTED[sector].values() for name in names]
+        if sector == "insurer" and {"insurance_revenue/cur", "gross_written_premiums/cur"} & found:
+            # accounts give one top line or the other
+            wanted = [n for n in wanted if n not in ("insurance_revenue", "gross_written_premiums")]
+        if any(f"{name}/cur" not in found for name in wanted):
             doubtful.add(i)
     if doubtful and rapid_available():
         for i in sorted(doubtful):

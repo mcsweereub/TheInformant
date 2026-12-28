@@ -96,6 +96,13 @@ def index_entry(profile: CompanyProfile, file_name: str,
         "accounts_period_end": latest.period_end.isoformat() if latest else None,
         "turnover": latest.turnover if latest else None,
         "net_assets": latest.net_assets if latest else None,
+        # banks and insurers ("sector") have these instead of turnover
+        "sector": profile.sector,
+        "total_income": latest.total_income if latest else None,
+        "insurance_revenue": latest.insurance_revenue if latest else None,
+        "gross_written_premiums": latest.gross_written_premiums if latest else None,
+        "customer_deposits": latest.customer_deposits if latest else None,
+        "profit_before_tax": latest.profit_before_tax if latest else None,
         "employees": latest.employees if latest else None,
         "ultimate_parent": next((p.name for p in reversed(profile.ownership.parents)
                                  if p.is_ultimate), None),
