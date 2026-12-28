@@ -164,10 +164,14 @@ def compute_risk(profile: CompanyProfile, raw: RawCompany | None = None,
              f"latest on {allotments[0].event_date}")
 
     # --- finances (from filed accounts) -----------------------------------------------
-    periods = profile.financials.periods
+    # Unverified figures are left out: one misread digit must not raise a warning.
+    periods = [p.verified() for p in profile.financials.periods]
     if periods:
         latest = periods[0]
         prev = periods[1] if len(periods) > 1 else None
+        if prev and ((latest.period_end - prev.period_end).days > 550
+                     or prev.currency != latest.currency):
+            prev = None  # "fell in a year" needs the year before, in the same money
         if latest.net_assets is not None and latest.net_assets < 0:
             flag("negative_net_assets", "warning",
                  "Liabilities exceed assets on the latest balance sheet.",

@@ -21,6 +21,8 @@ BASE_URL = "https://api.company-information.service.gov.uk"
 PUBLIC_URL = "https://find-and-update.company-information.service.gov.uk"
 DOCUMENT_API = "https://document-api.company-information.service.gov.uk"
 MAX_DOCUMENT_BYTES = 20_000_000
+# Scanned group accounts run long, so the accounts readers allow more.
+MAX_SCAN_BYTES = 100_000_000
 
 # e.g. 00445790, SC123456, OC301234, NI012345
 COMPANY_NUMBER_RE = re.compile(r"^(?:[A-Z]{2}\d{6}|\d{8})$")
@@ -206,7 +208,8 @@ class CompaniesHouseClient:
             raise CompaniesHouseError(f"document metadata failed: {resp.status_code}")
         return resp.json().get("resources") or {}
 
-    def document_content(self, metadata_url: str, content_type: str) -> bytes:
+    def document_content(self, metadata_url: str, content_type: str,
+                         max_bytes: int = MAX_DOCUMENT_BYTES) -> bytes:
         """Download a filed document in the given format."""
         resp = self._request(f"{metadata_url}/content", headers={"Accept": content_type})
         if resp.status_code in (301, 302, 303, 307, 308):
@@ -218,6 +221,6 @@ class CompaniesHouseClient:
                 raise CompaniesHouseError(f"document download failed ({type(e).__name__})") from e
         if resp.is_error:
             raise CompaniesHouseError(f"document download failed: {resp.status_code}")
-        if len(resp.content) > MAX_DOCUMENT_BYTES:
+        if len(resp.content) > max_bytes:
             raise CompaniesHouseError("document too large to process")
         return resp.content

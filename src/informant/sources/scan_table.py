@@ -1,0 +1,463 @@
+"""Read headline figures from OCR'd statement pages with a rule-based row parser, then
+check them with accounting arithmetic.
+
+The idea: a primary statement is a table of rows "label  [note]  this-year  last-year".
+Find the year header to locate the value columns, read each row's label and the numbers
+under each column, pick the rows we want by their label, and check them against
+identities that must hold (net assets = total equity, PBT + tax = profit for the year...).
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+from .scan_ocr import Word, lines_of
+from .scan_totals import total_columns
+
+# --- numbers ---------------------------------------------------------------------------------
+
+_OCR_DIGIT = str.maketrans({"O": "0", "o": "0", "D": "0", "Q": "0", "l": "1", "I": "1", "|": "1",
+                            "i": "1", "S": "5", "s": "5", "§": "5", "B": "8", "Z": "2", "z": "2", "g": "9"})
+NUM_TOKEN = re.compile(r"^[(\[{]?[-–—−]?[£$€]?[0-9OoDQlI|iSs§BZzg][0-9OoDQlI|iSs§BZzg,.'’ ]*[)\]}]?\*?$")
+DASH = re.compile(r"^[-–—−~_]+$")  # a dash means nil; lone dots and colons are specks
+
+
+def parse_number(tok: str) -> tuple[float, int] | None:
+    """'(1,113.9)' -> (-1113.9, 1); '1,203' -> (1203.0, 0). Returns (value, decimals).
+    Letters that OCR commonly confuses with digits are mapped, but the token must contain
+    at least one real digit."""
+    t = tok.strip().rstrip("*")
+    # Figures in UK accounts don't carry a '$'; before a digit it is a misread '5' ("$67,903").
+    t = re.sub(r"^([(\[{]?)\$(?=\d)", r"\g<1>5", t)
+    if not re.search(r"\d", t) or not NUM_TOKEN.match(t):
+        return None
+    neg = t[0] in "([{-–—−" or t.endswith(")")
+    core = re.sub(r"[()\[\]{}£$€\-–—−'’ ]", "", t).translate(_OCR_DIGIT)
+    if not re.fullmatch(r"[0-9.,]+", core):
+        return None
+    # A trailing ".d" or ".dd" is a decimal; any other '.' is a misread thousands comma.
+    m = re.fullmatch(r"([0-9.,]*?)[.,]?([.])(\d{1,2})", core)
+    if m and not re.fullmatch(r"\d{1,3}([.,]\d{3})+", core):
+        whole = re.sub(r"[.,]", "", m.group(1))
+        value, decimals = float(f"{whole or 0}.{m.group(3)}"), len(m.group(3))
+    else:
+        whole = re.sub(r"[.,]", "", core)
+        if not whole:
+            return None
+        value, decimals = float(whole), 0
+    return (-value if neg else value), decimals
+
+
+# --- table structure ---------------------------------------------------------------------------
+
+YEAR = re.compile(r"^(?:19|20)\d\d$")
+
+
+@dataclass
+class Row:
+    label: str
+    values: dict[int, tuple[float, int, str]]  # column index -> (value, decimals, raw token)
+    y: float
+
+
+@dataclass
+class Table:
+    columns: list[tuple[float, str]]  # (x centre, header text e.g. "2024")
+    unit: str | None
+    rows: list[Row]
+    header_y: float
+
+
+UNIT_PATTERNS = [
+    # A bare "m" only counts when it follows a "£" token (see detect_unit): on its own it is
+    # usually OCR noise from a box edge (measured: Wates).
+    (re.compile(r"(£|\$|€|e|E|f)\s*['’`]?\s*m(n|illion)?$|millions", re.I), "millions"),
+    # "000" must not be the end of a number like 500,000.
+    (re.compile(r"(£|\$|€|e|f)?\s*['’`]?\s*(?<![\d,.])000|thousands", re.I), "thousands"),
+    (re.compile(r"(£|\$|€)\s*bn", re.I), "billions"),
+]
+
+
+def detect_unit(words: list[Word], header_y: float, height: float) -> str | None:
+    """The unit in the column headings ('£m', "£'000", '£'); else the most common unit
+    token anywhere on the page."""
+    def unit_of(tok: str) -> str | None:
+        tok = tok.strip(".,:;")
+        for pattern, unit in UNIT_PATTERNS:
+            if pattern.search(tok) and len(tok) <= 8:
+                return unit
+        return None
+
+    # OCR may split "£m" into "£" and "m": join a lone currency sign with the next word.
+    joined: list[Word] = []
+    for line in lines_of(words):
+        out: list[Word] = []
+        for w in line:
+            p = out[-1] if out else None
+            if p and re.fullmatch(r"[£$€]", p.text) and w.x0 - p.x1 < (w.y1 - w.y0) \
+                    and re.fullmatch(r"m|mn|['’`]?000", w.text):
+                out[-1] = Word(p.text + w.text, p.x0, p.y0, w.x1, w.y1, p.conf)
+            else:
+                out.append(w)
+        joined.extend(out)
+    words = joined
+    near = [w.text for w in words if abs(w.yc - header_y) < height * 0.08]
+    for tok in near:
+        if unit_of(tok):
+            return unit_of(tok)
+    counts: dict[str, int] = {}
+    for w in words:
+        u = unit_of(w.text)
+        if u:
+            counts[u] = counts.get(u, 0) + 1
+    if counts:
+        return max(counts, key=counts.get)
+    # A bare currency sign over the columns means whole pounds.
+    if any(re.fullmatch(r"[£$€][.:,'`’]?", w.text) for w in words):
+        return "units"
+    return None
+
+
+def find_columns(lines: list[list[Word]]) -> tuple[list[tuple[float, str]], float] | None:
+    """The first line near the top with two or more year headings."""
+    for line in lines[:40]:
+        years = [w for w in line if YEAR.match(w.text.strip(".,*"))]
+        if len(years) >= 2:
+            return [((w.x0 + w.x1) / 2, w.text.strip(".,*")) for w in years], line[0].yc
+    return None
+
+
+def columns_from_numbers(words: list[Word], page_width: float) -> list[tuple[float, str]] | None:
+    """No year header: find value columns as clusters of right-aligned figures. The two
+    leftmost big clusters right of the page middle are this year and last year (UK accounts
+    put the current year first)."""
+    edges = sorted(w.x1 for w in words if parse_number(w.text) and w.x0 > page_width * 0.4
+                   and (len(re.sub(r"\D", "", w.text)) >= 3 or "." in w.text))
+    clusters: list[list[float]] = []
+    for x in edges:
+        if clusters and x - clusters[-1][-1] < page_width * 0.03:
+            clusters[-1].append(x)
+        else:
+            clusters.append([x])
+    big = [c for c in clusters if len(c) >= 5]
+    if len(big) < 2:
+        return None
+    # Segment columns ("Retail | Other | Total | Prior year"): the column headed "Total"
+    # is this year, the one after it last year.
+    totals = [w for w in words if re.fullmatch(r"total", w.text.strip(".,:"), re.I)
+              and w.x0 > page_width * 0.4]
+    if len(big) > 2 and totals:
+        tx = totals[0].x1
+        i = min(range(len(big)), key=lambda k: abs(max(big[k]) - tx))
+        if i + 1 < len(big) and abs(max(big[i]) - tx) < page_width * 0.06:
+            big = big[i:i + 2]
+    # Figures are right-aligned: anchor each column a little left of its right edge.
+    width = page_width * 0.04
+    return [(sorted(c)[len(c) // 2] - width, label) for c, label in zip(big[:2], ("cur", "prior"), strict=False)]
+
+
+def value_clusters(words: list[Word], page_width: float, below: float) -> list[float]:
+    """Right edges of the columns of figures (figures are right-aligned), left to right."""
+    edges = sorted(w.x1 for w in words if w.yc > below and w.x0 > page_width * 0.35
+                   and parse_number(w.text) and (len(re.sub(r"\D", "", w.text)) >= 3 or "." in w.text))
+    clusters: list[list[float]] = []
+    for x in edges:
+        if clusters and x - clusters[-1][-1] < page_width * 0.025:
+            clusters[-1].append(x)
+        else:
+            clusters.append([x])
+    return [sorted(c)[len(c) // 2] for c in clusters if len(c) >= 4]
+
+
+def year_groups(labels: list[str]) -> list[int]:
+    """Which period each year-headed column belongs to: 0 = this year, 1 = last year...
+    Distinct years: latest first. Repeated pairs (2024 2024 2023 2023, cash flow
+    sub-columns): by distinct year. All the same year (a prior period ending in early
+    January, '1 January 2023' beside '31 December 2023'): by position, current year first."""
+    distinct = sorted(set(labels), reverse=True)
+    if len(distinct) == 1:
+        return list(range(len(labels)))
+    return [distinct.index(l) for l in labels]
+
+
+_HEAD = re.compile(r"^[(\-–]?\d{1,3}$")
+_GROUP = re.compile(r"^\d{3}([,.]\d{3})*\)?$")
+
+
+def join_split_numbers(line: list[Word]) -> list[Word]:
+    """OCR sometimes misses a thousands comma and splits '49,809' into '49' and '809'. Join a
+    1-3 digit number to a following 3-digit group when the gap is narrower than the text height
+    (real columns are far further apart)."""
+    out: list[Word] = []
+    for w in line:
+        if out:
+            p = out[-1]
+            gap, h = w.x0 - p.x1, max(p.y1 - p.y0, w.y1 - w.y0)
+            if _HEAD.match(p.text) and _GROUP.match(w.text) and 0 <= gap < h:
+                out[-1] = Word(f"{p.text},{w.text}", p.x0, min(p.y0, w.y0), w.x1, max(p.y1, w.y1),
+                               min(p.conf, w.conf))
+                continue
+        out.append(w)
+    return out
+
+
+def parse_table(words: list[Word], page_width: float, page_height: float) -> Table | None:
+    lines = [join_split_numbers(line) for line in lines_of(words)]
+    words = [w for line in lines for w in line]
+    found = find_columns(lines)
+    right_aligned = False
+    if found:
+        headers, header_y = found
+        groups = year_groups([l for _, l in headers])
+        clusters = value_clusters(words, page_width, header_y)
+        n_periods = max(groups) + 1
+        totals = total_columns(words, clusters, header_y, page_width, n_periods)
+        if totals:
+            # Segment columns: read only the "Total" ones, and drop the other figures.
+            anchors, ignore = totals
+            lines = [kept for line in lines if (kept := [w for w in line if not ignore(w)])]
+            right_aligned = True
+        elif len(headers) == n_periods and len(clusters) == 2 * n_periods:
+            # Sub-columns: each period has an inner column (items) and an outer one
+            # (totals), with the year written once above the pair.
+            anchors = [(x, g) for x, g in zip(clusters, [g for g in range(n_periods) for _ in (0, 1)], strict=True)]
+            right_aligned = True
+        else:
+            anchors = [(x, g) for (x, _), g in zip(headers, groups, strict=True)]
+    else:
+        cols = columns_from_numbers(words, page_width)
+        if not cols:
+            return None
+        anchors, header_y = [(x, i) for i, (x, _) in enumerate(cols)], -1.0
+    names = {0: "cur", 1: "prior"}
+    columns = [(x, names.get(g, f"p{g}")) for x, g in anchors]
+    xs = sorted(c[0] for c in columns)
+    spacing = min((b - a for a, b in zip(xs, xs[1:], strict=False)), default=page_width * 0.15)
+    left_edge = xs[0] - spacing * (0.4 if right_aligned else 0.75)  # left of this: notes and labels
+    rows = []
+    for line in lines:
+        if line[0].yc <= header_y + 2:
+            continue
+        label_words, values, dist = [], {}, {}
+        for w in line:
+            x = w.x1 if right_aligned else (w.x0 + w.x1) / 2
+            parsed = parse_number(w.text) if w.x1 > left_edge else None
+            is_dash = DASH.match(w.text) and w.x0 > left_edge
+            if parsed is None and not is_dash:
+                if not values:
+                    label_words.append(w.text)
+                continue
+            col = min(range(len(columns)), key=lambda i: abs(columns[i][0] - x))
+            d = abs(columns[col][0] - x)
+            if d > spacing * 0.7 or (col in dist and dist[col] <= d):
+                continue  # too far from any column, or a nearer figure already fills it
+            dist[col] = d
+            values[col] = (0.0, 0, w.text) if is_dash else (parsed[0], parsed[1], w.text)
+        label = " ".join(label_words).strip(" .:;,-_")
+        if label or values:
+            rows.append(Row(label, values, line[0].yc))
+    restore_decimals(rows)
+    return Table(columns, detect_unit(words, header_y, page_height), rows, header_y)
+
+
+def restore_decimals(rows: list[Row]) -> None:
+    """In a table printed to one decimal place (£m), OCR sometimes drops the point
+    ('47.8' -> '478'). Put it back; the arithmetic checks then confirm or reject it."""
+    vals = [v for r in rows for v in r.values.values() if not DASH.match(v[2])]
+    if len(vals) < 6 or sum(1 for v in vals if v[1] == 1) < 0.6 * len(vals):
+        return
+    for r in rows:
+        for col, (value, decimals, raw) in list(r.values.items()):
+            if decimals == 0 and not DASH.match(raw) and len(re.sub(r"\D", "", raw)) >= 2:
+                r.values[col] = (value / 10, 1, raw + "~")
+
+
+# --- picking the figures ----------------------------------------------------------------------
+
+def _patterns(*ps: str) -> list[re.Pattern[str]]:
+    """Case-insensitive; a space in a pattern also matches no space (OCR writes 'Netassets')."""
+    return [re.compile(p.replace(" ", r"\s*"), re.I) for p in ps]
+
+
+# "Group statutory turnover" / "Group statutory profit before tax": large groups often show
+# a figure including joint ventures first; the statutory one is the one to keep.
+_PL = r"(\(?(profit|loss)\)?)( ?/ ?\(?(profit|loss)\)?)?"
+LABELS: dict[str, list[re.Pattern[str]]] = {
+    "turnover": _patterns(
+        r"^(group )?statutory (turnover|revenue)",
+        r"^(group |total )?(turnover|revenue|sales)\b(?!.*(cost|share|joint))",
+        r"^total (operating )?income\b", r"^net (operating )?income\b", r"^income$"),
+    "operating_profit": _patterns(
+        r"^(group )?(statutory )?(operating|trading) (\(loss\)/|\(loss\) ?/ ?)?(profit|loss)(/\(loss\))?\b(?!.*before (exceptional|amort))",
+        r"^(profit|loss)( ?/ ?\(?(profit|loss)\)?)? from operations"),
+    "profit_before_tax": _patterns(
+        rf"^(group )?(statutory )?{_PL}( on ordinary activities)? before (income )?tax(ation)?$",
+        rf"^(group )?(statutory )?{_PL}( on ordinary activities)? before (income )?tax",
+        r"^(group )?(profit|loss).{0,25}before (income )?tax"),
+    "profit_after_tax": _patterns(
+        r"^(group )?(\(?loss\)?|profit).{0,20}for the (financial )?(year|period)",
+        r"(profit|loss).{0,20}after (income )?tax",
+        r"^(retained )?(profit|loss)( ?/ ?\(?(profit|loss)\)?)? for the"),
+    "net_assets": _patterns(
+        r"^net (\(?liabilities\)?/|\(?liabilities\)? ?/ ?|\(?assets\)? ?/ ?)?\(?(assets|liabilities)\)?(/\(liabilities\))?$",
+        r"^total equity( and shareholder['’]?s['’]? funds)?$",
+        r"^total (shareholders|members)['’]? (funds|equity|deficit)$",
+        r"^(total )?equity shareholders['’]? funds$", r"^shareholders['’]? (funds|deficit)$",
+        r"^net (assets|liabilities)\b(?!.*excluding)"),
+    "cash": _patterns(
+        r"^cash (at bank|and cash equivalents|in hand)", r"^cash$", r"^cash and short[- ]term deposits",
+        r"^cash and balances at central banks?"),
+}
+STATEMENT_OF = {"turnover": "pl", "operating_profit": "pl", "profit_before_tax": "pl",
+                "profit_after_tax": "pl", "net_assets": "bs", "cash": "bs"}
+
+
+def _clean_label(label: str) -> str:
+    label = re.sub(r"\b(note|notes)\b.*$", "", label, flags=re.I)
+    return re.sub(r"[^A-Za-z()/' ]", " ", label).strip()
+
+
+def pick(table: Table, figure: str) -> list[Row]:
+    """Rows whose label matches, best pattern first, top of page first."""
+    hits = []
+    for rank, pattern in enumerate(LABELS[figure]):
+        for row in table.rows:
+            if row.values and pattern.search(_clean_label(row.label)):
+                hits.append((rank, row.y, row))
+    hits.sort(key=lambda h: (h[0], h[1]))
+    out: list[Row] = []
+    for _, _, row in hits:  # a row matched by two patterns counts once
+        if not any(row is r for r in out):
+            out.append(row)
+    return out
+
+
+@dataclass
+class Figure:
+    name: str
+    year: str
+    value: float | None
+    raw: str
+    checks: list[str] = field(default_factory=list)  # identities it passed
+    failed: list[str] = field(default_factory=list)
+
+
+def scale_of(unit: str | None) -> float:
+    return {"units": 1, "thousands": 1e3, "millions": 1e6, "billions": 1e9}.get(unit or "", float("nan"))
+
+
+def close(a: float, b: float, unit_decimals: int = 1) -> bool:
+    """Equal allowing for rounding in the last printed digit."""
+    tol = 1.0 if unit_decimals == 0 else 10 ** -unit_decimals * 1.01
+    return abs(a - b) <= tol + 1e-9
+
+
+def figures_from(tables: dict[str, Table]) -> dict[tuple[str, str], Figure]:
+    """{(figure, year): Figure} in pounds, for every column of each statement, with checks."""
+    out: dict[tuple[str, str], Figure] = {}
+    known = [t.unit for t in tables.values() if t.unit]
+    for t in tables.values():
+        if t.unit is None and known:
+            t.unit = max(set(known), key=known.count)  # the statements share one unit
+    for name, statement in STATEMENT_OF.items():
+        table = tables.get(statement)
+        if table is None:
+            continue
+        rows = pick(table, name)
+        if not rows:
+            continue
+        row = rows[0]
+        scale = scale_of(table.unit)
+        slots = slot_of(table)
+        # Group and company columns side by side, or cash flow sub-columns: the leftmost
+        # column holding a value wins (group before company).
+        for col, (value, _, raw) in sorted(row.values.items()):
+            slot = slots.get(table.columns[col][1])
+            if slot and (name, slot) not in out:
+                out[(name, slot)] = Figure(name, slot, value * scale, raw)
+    _check(tables, out)
+    return out
+
+
+def slot_of(table: Table) -> dict[str, str]:
+    """Column label -> 'cur' or 'prior' (labels are already periods)."""
+    return {"cur": "cur", "prior": "prior"}
+
+
+def _value(table: Table, row: Row, slot: str) -> float | None:
+    """The row's value in the 'cur' or 'prior' column (leftmost if repeated)."""
+    slots = slot_of(table)
+    for col, (v, _, _) in sorted(row.values.items()):
+        if slots.get(table.columns[col][1]) == slot:
+            return v
+    return None
+
+
+def _check(tables: dict[str, Table], figs: dict[tuple[str, str], Figure]) -> None:
+    bs, pl = tables.get("bs"), tables.get("pl")
+    years = {y for (_, y) in figs}
+    for year in years:
+        # Net assets must equal total equity (two different rows on the balance sheet).
+        if bs is not None and ("net_assets", year) in figs:
+            na = pick(bs, "net_assets")
+            vals = [_value(bs, r, year) for r in na]
+            vals = [v for v in vals if v is not None]
+            f = figs[("net_assets", year)]
+            if len(vals) >= 2:
+                if any(close(vals[0], v) for v in vals[1:]):
+                    f.checks.append("net assets = total equity")
+                else:
+                    f.failed.append("net assets != total equity")
+        # Profit before tax + tax = profit for the year.
+        if pl is not None and ("profit_before_tax", year) in figs and ("profit_after_tax", year) in figs:
+            tax_rows = [r for r in pl.rows if re.search(r"\btax(ation)?\b", r.label, re.I)
+                        and not re.search(r"before|after", r.label, re.I)]
+            pbt_row, pat_row = pick(pl, "profit_before_tax")[0], pick(pl, "profit_after_tax")[0]
+            pbt, pat = _value(pl, pbt_row, year), _value(pl, pat_row, year)
+            for tr in tax_rows:
+                tax = _value(pl, tr, year)
+                if None not in (pbt, pat, tax) and tr.y > pbt_row.y and \
+                        (close(pbt + tax, pat) or close(pbt - tax, pat)):
+                    figs[("profit_before_tax", year)].checks.append("PBT + tax = PAT")
+                    figs[("profit_after_tax", year)].checks.append("PBT + tax = PAT")
+                    break
+        # The rows between a figure and the previous subtotal add up to it: look for any
+        # contiguous run of rows directly above the figure that sums to it.
+        for name, table in (("profit_before_tax", pl), ("operating_profit", pl), ("net_assets", bs)):
+            if table is None or (name, year) not in figs:
+                continue
+            target_row = pick(table, name)[0]
+            target = _value(table, target_row, year)
+            above = [r for r in table.rows if r.y < target_row.y and _value(table, r, year) is not None]
+            total = 0.0
+            for r in reversed(above[-25:]):
+                total += _value(table, r, year)
+                if len(above) > 1 and r is not above[-1] and target is not None and close(total, target):
+                    figs[(name, year)].checks.append("rows above sum to it")
+                    break
+        # Cash on the balance sheet = closing cash in the cash flow statement (they can
+        # differ by overdrafts, so a mismatch is not a failure).
+        cf = tables.get("cf")
+        if cf is not None and ("cash", year) in figs:
+            closing = [r for r in cf.rows if re.search(r"cash.{0,40}(at|end of).{0,10}(end|close|\d{1,2} \w+ \d{4})",
+                                                         r.label, re.I)]
+            for r in closing:
+                v = _value(cf, r, year)
+                s = scale_of(cf.unit)
+                if v is not None and abs(v * s - figs[("cash", year)].value) <= 0.11 * s:
+                    figs[("cash", year)].checks.append("= closing cash in cash flow statement")
+                    break
+        # Turnover: gross profit = turnover + cost of sales (when both rows exist).
+        if pl is not None and ("turnover", year) in figs:
+            t_row = pick(pl, "turnover")[0]
+            turnover = _value(pl, t_row, year)
+            cos = next((r for r in pl.rows if re.search(r"cost of sales", r.label, re.I)), None)
+            gp = next((r for r in pl.rows if re.search(r"^gross (profit|loss)", _clean_label(r.label), re.I)), None)
+            if cos is not None and gp is not None:
+                c, g = _value(pl, cos, year), _value(pl, gp, year)
+                if None not in (turnover, c, g):
+                    if close(turnover + c, g) or close(turnover - abs(c), g):
+                        figs[("turnover", year)].checks.append("turnover - cost of sales = gross profit")
+                    else:
+                        figs[("turnover", year)].failed.append("turnover - cost of sales != gross profit")

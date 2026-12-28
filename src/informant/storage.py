@@ -57,7 +57,7 @@ def write_atomic(path: Path, text: str) -> None:
 def index_entry(profile: CompanyProfile, file_name: str,
                 history: dict[str, Any] | None = None) -> dict[str, Any]:
     ident = profile.identity
-    latest = profile.financials.periods[0] if profile.financials.periods else None
+    latest = profile.financials.periods[0].verified() if profile.financials.periods else None
     return {
         "company_number": ident.company_number,
         "name": ident.name,

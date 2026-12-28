@@ -14,11 +14,11 @@ from __future__ import annotations
 
 import datetime as dt
 from datetime import date, datetime
-from typing import Literal
+from typing import Literal, NamedTuple
 
 from pydantic import BaseModel, Field, PrivateAttr
 
-SCHEMA_VERSION = "0.18.0"
+SCHEMA_VERSION = "0.19.0"
 
 SourceName = Literal[
     "companies_house",
@@ -168,7 +168,7 @@ class Filings(Sourced):
 
 
 class FinancialPeriod(BaseModel):
-    """One accounting period, read from the figures tagged in filed accounts (iXBRL).
+    """One accounting period, from the filed accounts or the company's annual report.
 
     Small companies often don't file a profit and loss account, so turnover and
     profit are frequently absent while the balance-sheet figures are present.
@@ -197,9 +197,23 @@ class FinancialPeriod(BaseModel):
     filed_on: date | None = None  # when the accounts these figures came from were filed
     source_url: str | None = None
     # How the figures were read: "ixbrl" (exact tagged figures), "annual_report" (the
-    # company's own text PDF, read by the LLM) or "ocr" (a scanned filing, OCR then LLM;
-    # occasional digit errors are possible).
+    # company's own text PDF, read by the LLM) or "ocr" (a scanned filing, read by OCR;
+    # digit errors are possible). Where a year combines sources, this is the main one.
     method: Literal["ixbrl", "annual_report", "ocr"] | None = None
+    # Names of the figures above that no check confirmed: they may be wrong. Show them
+    # marked, and don't draw conclusions from them.
+    unverified: list[str] = Field(default_factory=list)
+
+    def verified(self) -> FinancialPeriod:
+        """A copy with the unverified figures removed, for anything that acts on figures."""
+        return self.model_copy(update=dict.fromkeys(self.unverified))
+
+
+class ScannedFiling(NamedTuple):
+    made_up: date
+    filed_on: str | None
+    url: str  # public page for the source link
+    meta_url: str  # document metadata URL: downloads it, and keys the cache
 
 
 class Financials(Sourced):
@@ -215,6 +229,9 @@ class Financials(Sourced):
     # (statement, document URL) about political donations, found while reading the
     # accounts; the pipeline moves it to political_donations. Not part of the output.
     _political_statement: tuple[str, str | None] | None = PrivateAttr(default=None)
+    # The accounts filings that had no tagged figures (scans), newest first, for the
+    # scanned-accounts reader. Not part of the output.
+    _scanned: list[ScannedFiling] = PrivateAttr(default_factory=list)
 
 
 # --- share capital, charges, ownership, related companies, risk ----------------
