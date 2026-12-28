@@ -146,6 +146,7 @@ def merge_sources(finder: list[PublicContract],
             continue
         kept = matches.pop(0)
         kept.sources += c.sources
+        kept.reference = c.reference  # so a later comparison knows it from either source
         kept.suppliers = max(kept.suppliers, c.suppliers)
         if not kept.value:
             kept.value, kept.value_includes_vat = c.value, c.value_includes_vat

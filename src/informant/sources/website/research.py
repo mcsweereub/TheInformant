@@ -7,7 +7,7 @@ from collections.abc import Callable
 
 from ...cache import LlmCache
 from ...llm import ExtractionResult, current_model, extract_with_llm
-from ...llm.insights import individual_names, names_individual
+from ...llm.insights import person_checker
 from ...progress import ProgressFn, emit
 from ...questions import detail_id
 from ...schema import (
@@ -271,14 +271,24 @@ def _source_for(claimed: str, page_urls: list[str], site_url: str | None) -> lis
     return [Source(name="llm_extraction", url=url or site_url)]
 
 
+_ORGANISATION = re.compile(r"\b(ltd|limited|plc|llp|lp|inc|holdings?|group|trust|fund|capital|partners|"
+                           r"nominees|gmbh)\b", re.I)
+
+
+def is_person(holder: str, names_person: Callable[[str], bool]) -> bool:
+    """A shareholder or investor who is an individual on the register. One that reads as an
+    organisation ("Jane Baker Holdings Ltd") is kept."""
+    return not _ORGANISATION.search(holder) and names_person(holder)
+
+
 def add_evidence(profile: CompanyProfile, findings: list, measures: list,
                  sources: Callable[[str], list[Source]]) -> None:
     """Add checked findings and measures, leaving out repeats and any that name an individual on
     the register (this is a record of organisations)."""
-    people = individual_names(profile)
+    person = person_checker(profile)
     have = {f.text.lower() for f in profile.findings}
     for f in findings:
-        if f.finding.lower() in have or names_individual(f"{f.topic} {f.finding} {f.why_it_matters} {f.quote}", people):
+        if f.finding.lower() in have or person(f"{f.topic} {f.finding} {f.why_it_matters} {f.quote}"):
             continue
         have.add(f.finding.lower())
         profile.findings.append(Finding(topic=f.topic, text=f.finding, why_it_matters=f.why_it_matters or None,
@@ -286,7 +296,7 @@ def add_evidence(profile: CompanyProfile, findings: list, measures: list,
     known = {(m.name.lower(), m.value.lower(), (m.period or "").lower()) for m in profile.measures}
     for m in measures:
         key = (m.name.lower(), m.value.lower(), m.period.lower())
-        if key in known or names_individual(f"{m.name} {m.quote}", people):
+        if key in known or person(f"{m.name} {m.quote}"):
             continue
         known.add(key)
         profile.measures.append(Measure(name=m.name, value=m.value, period=m.period or None,
@@ -295,12 +305,12 @@ def add_evidence(profile: CompanyProfile, findings: list, measures: list,
 
 def _open_questions(profile: CompanyProfile, unclear: list) -> list[OpenQuestion]:
     """What the model found unclear, less anything about an individual or already answered."""
-    people, answered = individual_names(profile), {a.id for a in profile.answers}
+    person, answered = person_checker(profile), {a.id for a in profile.answers}
     out: dict[str, OpenQuestion] = {}
     for u in unclear:
         text = " ".join(u.question.split())
         key = detail_id(text)
-        if text and key not in answered and not names_individual(" ".join([text, u.why, *u.options]), people):
+        if text and key not in answered and not person(" ".join([text, u.why, *u.options])):
             out.setdefault(key, OpenQuestion(id=key, question=text[:300], why=u.why.strip()[:300] or None,
                                              options=[o.strip()[:120] for o in u.options if o.strip()]))
     return list(out.values())
@@ -345,20 +355,22 @@ def _merge_llm(profile: CompanyProfile, llm: ExtractionResult, page_urls: list[s
                      sources=_source_for(o.source_page, page_urls, site_url))
         )
 
+    # The prompt forbids naming anyone; these are the check.
+    person = person_checker(profile)
     profile.history = [
         Milestone(year=m.year, event=m.event, sources=_source_for(m.source_page, page_urls, site_url))
-        for m in d.milestones
+        for m in d.milestones if not person(m.event)
     ]
     profile.key_facts = [KeyFact(text=f, sources=[Source(name="llm_extraction", url=site_url)])
-                         for f in d.key_facts]
+                         for f in d.key_facts if not person(f)]
     add_evidence(profile, d.findings, d.measures, lambda page: _source_for(page, page_urls, site_url))
     profile.open_questions = _open_questions(profile, d.unclear)
     profile.funding = Funding(
         rounds=[FundingRound(year=r.year or None, round=r.round or None, amount=r.amount or None,
-                             investors=r.investors,
+                             investors=[i for i in r.investors if not is_person(i, person)],
                              sources=_source_for(r.source_page, page_urls, site_url))
                 for r in d.funding_rounds],
         shareholders=[Shareholder(name=s.name, stake=s.stake or None,
                                   sources=_source_for(s.source_page, page_urls, site_url))
-                      for s in d.shareholders],
+                      for s in d.shareholders if not is_person(s.name, person)],
     )

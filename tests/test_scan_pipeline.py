@@ -184,7 +184,9 @@ def test_changes_ignore_unverified_figures_on_either_side():
 
 
 def test_changes_distrust_pdf_figures_saved_before_they_were_marked():
-    old = profile(period(2024, net_assets=1, method="ocr"), version="0.18.0")
+    saved = profile(period(2024, net_assets=1, method="ocr"), version="0.18.0")
+    old = CompanyProfile.model_validate_json(saved.to_json())  # marked as it is loaded
+    assert old.financials.periods[0].unverified == ["net_assets"]
     new = profile(period(2024, net_assets=2, method="ocr"))
     assert not [c for c in compare(old, new).changes if c.section == "financials"]
 
