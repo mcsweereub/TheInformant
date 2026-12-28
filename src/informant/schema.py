@@ -231,6 +231,8 @@ class ScannedFiling(NamedTuple):
     filed_on: str | None
     url: str  # public page for the source link
     meta_url: str  # document metadata URL: downloads it, and keys the cache
+    # A ZIP (ESEF) filing, not a scan: listed for its text only, its figures come from tags.
+    esef: bool = False
 
 
 class Citation(BaseModel):
@@ -322,7 +324,9 @@ class Financials(Sourced):
     `parent_drivers` and `parent_accounts_read`, everything here is the company's own."""
 
     periods: list[FinancialPeriod] = Field(default_factory=list)
-    latest_filing_format: Literal["ixbrl", "pdf"] | None = None  # how the newest accounts were filed
+    # How the newest accounts were filed. "esef": a listed company's ZIP, an annual report
+    # with tagged figures.
+    latest_filing_format: Literal["ixbrl", "pdf", "esef"] | None = None
     principal_activities: str | None = None  # as stated in the accounts
     auditor: str | None = None
     ultimate_controlling_party: str | None = None  # as stated in the accounts
@@ -342,8 +346,8 @@ class Financials(Sourced):
     # (passages about group accounts, document URL) from the latest accounts when they are
     # iXBRL; the pipeline reads the group parents from them. Not part of the output.
     _group_note: tuple[str, str | None] | None = PrivateAttr(default=None)
-    # The accounts filings that had no tagged figures (scans), newest first, for the
-    # scanned-accounts reader. Not part of the output.
+    # The accounts filings whose text needs reading (scans, and ESEF ZIPs), newest first,
+    # for the scanned-accounts and reasons readers. Not part of the output.
     _scanned: list[ScannedFiling] = PrivateAttr(default_factory=list)
 
 

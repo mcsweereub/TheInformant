@@ -8,6 +8,9 @@ with no guesswork and no LLM.
 Larger companies (groups, PLCs) usually file a PDF only; those figures can't be
 read this way. They are listed for the scanned-accounts reader (../scan_backfill.py).
 
+Listed companies may instead file a ZIP (the ESEF format): the XHTML inside it is read like
+any iXBRL filing (../esef.py), and the filing is also listed so its text gets read.
+
 A subsidiary may also file its parent's group accounts on its own record (type
 PARENT_ACC). Those are listed with a link. None of their figures are read; their explanations of
 the group's results are (sources/reasons.py), and kept apart from the company's own.
@@ -23,6 +26,7 @@ from bs4 import BeautifulSoup
 
 from ...schema import PERIOD_FIGURES, FinancialPeriod, Financials, ParentAccounts, ScannedFiling
 from ..donations import political_statement
+from ..esef import MAX_ZIP_BYTES, ZIP, EsefError, page_texts, report_xhtml
 from ..group_note import group_note
 from .client import CompaniesHouseClient, CompaniesHouseError
 from .mapping import filing_document_url, source
@@ -39,8 +43,8 @@ _PERIOD_ENDING = re.compile(r"period ending (\d{1,2})/(\d{1,2})/(\d{4}|\d{2})\b"
 # colon is matched. Earlier names in each tuple win when a filing has several.
 FIELD_TAGS: dict[str, tuple[str, ...]] = {
     "turnover": ("TurnoverRevenue", "Revenue", "TurnoverGrossOperatingRevenue", "Turnover"),
-    "gross_profit": ("GrossProfitLoss",),
-    "operating_profit": ("OperatingProfitLoss",),
+    "gross_profit": ("GrossProfitLoss", "GrossProfit"),
+    "operating_profit": ("OperatingProfitLoss", "ProfitLossFromOperatingActivities"),
     "profit_before_tax": ("ProfitLossOnOrdinaryActivitiesBeforeTax", "ProfitLossBeforeTax"),
     "profit_loss": ("ProfitLoss", "ProfitLossForPeriod", "ProfitLossOnOrdinaryActivitiesAfterTax"),
     "fixed_assets": ("FixedAssets", "NoncurrentAssets"),
@@ -88,7 +92,10 @@ def parse_number(text: str, fmt: str | None, scale: str | None, sign: str | None
             return None
         value = float(match.group())
     try:
-        value *= 10 ** int(scale or 0)
+        power = int(scale or 0)
+        if abs(power) > 15:  # nothing real; a huge power would hang the program
+            return None
+        value *= 10 ** power
     except ValueError:
         pass
     return -value if sign == "-" else value
@@ -231,6 +238,34 @@ def _one_per_year(filings: list[dict]) -> list[dict]:
     return list(chosen.values())
 
 
+def _read_document(client: CompaniesHouseClient, meta_url: str, latest: bool) -> dict:
+    """One filing's figures and statements. "format" says what was read: "xhtml", "zip", or
+    "pdf" where there are no tags to read."""
+    formats = client.document_formats(meta_url)
+    held: dict[str, Any] = {"format": "pdf", "periods": [], "political": None}
+    note = None
+    if IXBRL in formats:
+        document = client.document_content(meta_url, IXBRL)
+        held.update(format="xhtml", periods=parse_ixbrl(document),
+                    political=political_statement(document_text(document)))
+        if latest:
+            note = group_note(document)
+    elif ZIP in formats:
+        try:
+            document = report_xhtml(client.document_content(meta_url, ZIP, max_bytes=MAX_ZIP_BYTES))
+        except (CompaniesHouseError, EsefError) as e:
+            if "application/pdf" not in formats:
+                raise CompaniesHouseError(str(e)) from e
+        else:
+            # A whole annual report: its words are split across tags, so it has its own text
+            # reader. Its group parents are read with the other pages (accounts_pdf.py).
+            held.update(format="zip", periods=parse_ixbrl(document),
+                        political=political_statement("\n".join(page_texts(document))))
+    if latest:
+        held["group_note"] = note
+    return held
+
+
 def fetch_financials(client: CompaniesHouseClient, number: str, cache=None,
                      max_filings: int = MAX_FILINGS) -> Financials:
     """Read figures from the company's most recent accounts filings."""
@@ -254,49 +289,45 @@ def fetch_financials(client: CompaniesHouseClient, number: str, cache=None,
             cached = None  # cached before statements were read: read the document once more
         if cached is not None and item is latest and "group_note" not in cached:
             cached = None  # likewise for the group accounts note
-        if cached is not None:
-            periods = cached.get("periods") or []
-            statement = cached.get("political")
-            note = cached.get("group_note")
-        else:
-            statement = note = None
+        if cached is not None and not cached.get("periods") and "format" not in cached:
+            cached = None  # cached before ZIP filings were read: it may be one
+        if cached is None:
             try:
-                if IXBRL not in client.document_formats(meta_url):
-                    periods = []
-                else:
-                    document = client.document_content(meta_url, IXBRL)
-                    periods = parse_ixbrl(document)
-                    statement = political_statement(document_text(document))
-                    if item is latest:
-                        note = group_note(document)
+                cached = _read_document(client, meta_url, item is latest)
             except CompaniesHouseError as e:
                 result.notes.append(f"accounts made up to {made_up} could not be read: {e}")
                 continue
             if cache is not None:
-                entry = {"company_number": number, "made_up": made_up, "periods": periods,
-                         "political": statement}
-                if item is latest:
-                    entry["group_note"] = note
-                cache.put(meta_url, entry)
+                cache.put(meta_url, {"company_number": number, "made_up": made_up, **cached})
+        periods = cached.get("periods") or []
+        statement = cached.get("political")
+        note = cached.get("group_note")
+        esef = cached.get("format") == "zip"
+        url = filing_document_url(number, item, zipped=esef)
         if statement and result._political_statement is None:
-            result._political_statement = (statement, filing_document_url(number, item))
+            result._political_statement = (statement, url)
         if item is latest and note:
-            result._group_note = (note, filing_document_url(number, item))
+            result._group_note = (note, url)
         if result.latest_filing_format is None:
-            result.latest_filing_format = "ixbrl" if periods else "pdf"
-        if not periods:
-            pdf_only.append(made_up)
+            result.latest_filing_format = "esef" if esef else "ixbrl" if periods else "pdf"
+        if esef or not periods:
             try:
                 result._scanned.append(ScannedFiling(
                     date.fromisoformat(made_up[:10]), item.get("date"),
-                    filing_document_url(number, item) or meta_url, meta_url))
+                    url or meta_url, meta_url, esef))
             except ValueError:
                 pass  # no usable year end: the figures couldn't be dated
+        if not periods:
+            if esef:
+                result.notes.append(f"accounts made up to {made_up} were filed as a ZIP with no "
+                                    "tagged figures that could be read")
+            else:
+                pdf_only.append(made_up)
             continue
         for raw in periods:
             try:
                 period = FinancialPeriod(**raw, filed_on=item.get("date"), method="ixbrl",
-                                         source_url=filing_document_url(number, item))
+                                         source_url=url)
             except ValueError:
                 continue
             merged.setdefault(period.period_end, period)  # newest filing wins (restatements)
