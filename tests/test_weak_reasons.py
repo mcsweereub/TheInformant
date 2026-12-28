@@ -39,9 +39,10 @@ STRONG = [
 
 
 def driver(quote: str, year: date = YEAR, *, cause: str = "company", source: str | None = None,
-           to_value: str | None = None, metrics: list[str] | None = None) -> Driver:
+           from_value: str | None = None, to_value: str | None = None,
+           metrics: list[str] | None = None) -> Driver:
     return Driver(period_end=year, metrics=metrics or [], measure="volume growth", direction="up",
-                  to_value=to_value, explanation="x", cause=cause,
+                  from_value=from_value, to_value=to_value, explanation="x", cause=cause,
                   citations=[Citation(source=source or f"https://example.test/{year}", quote=quote)])
 
 
@@ -85,6 +86,17 @@ def test_a_repeated_sentence_stays_for_the_year_whose_figure_it_names():
     assert drop_boilerplate([by_accounts, other], accounts)[0] == [by_accounts]
     accounts[0].unverified = ["turnover"]  # a figure that may be misread proves nothing
     assert drop_boilerplate([by_accounts, other], accounts)[0] == []
+
+
+def test_two_years_rises_may_be_explained_in_the_same_words():
+    quote = "Profit in the period has increased as a result of increased turnover and improved margins."
+    now = driver(quote, from_value="£2.0m", to_value="£3.0m")
+    before = driver(quote, BEFORE, from_value="£1.0m", to_value="£2.0m")
+    assert drop_boilerplate([now, before]) == ([now, before], [])
+    unmoved = driver(quote, BEFORE)  # no figures read: nothing shows it is about that year
+    assert drop_boilerplate([now, unmoved]) == ([now], [unmoved])
+    praise = [driver(PRAISE, year, from_value="1%", to_value="2%") for year in (YEAR, BEFORE)]
+    assert drop_boilerplate(praise)[0] == []
 
 
 def test_one_filing_or_one_year_is_not_repetition():

@@ -242,9 +242,21 @@ def _names_years_figures(driver, periods: list[FinancialPeriod]) -> bool:
                for a in actual if a is not None for m in _MONEY.findall(quote))
 
 
+def _explains_a_move(driver) -> bool:
+    """A cause and a past change in plain words, for a figure whose move that year was read from
+    the accounts. A company may explain two years' rises alike: "Profit has increased as a
+    result of increased turnover and improved margins"."""
+    quote = driver.citations[0].quote
+    moved = {"up": r"increased|rose|risen|grew|grown|improved|recovered|went up|higher",
+             "down": r"decreased|fell|fallen|declined|reduced|dropped|went down|lower"}.get(driver.direction)
+    return bool(moved and driver.from_value and driver.to_value and driver.from_value != driver.to_value
+                and _LINK.search(quote) and re.search(rf"\b({moved})\b", quote, re.I))
+
+
 def drop_boilerplate(drivers: list, periods: list[FinancialPeriod] = ()) -> tuple[list, list]:
     """(kept, dropped). One sentence given as the reason for different years in different
-    filings is boilerplate, unless it states the figure of the year it is used for."""
+    filings is boilerplate, unless it states the figure of the year it is used for or explains
+    a move read from that year's accounts."""
     def repeated(d) -> bool:
         return any(abs((o.period_end - d.period_end).days) > SAME_YEAR_DAYS
                    and o.citations[0].source != d.citations[0].source
@@ -252,7 +264,8 @@ def drop_boilerplate(drivers: list, periods: list[FinancialPeriod] = ()) -> tupl
 
     kept, dropped = [], []
     for d in drivers:
-        (dropped if repeated(d) and not _names_years_figures(d, list(periods)) else kept).append(d)
+        real = _names_years_figures(d, list(periods)) or _explains_a_move(d)
+        (dropped if repeated(d) and not real else kept).append(d)
     return kept, dropped
 
 
