@@ -151,3 +151,64 @@ def test_bad_key_gives_clear_error():
     respx.get(f"{BASE_URL}/company/01234567").respond(401)
     with CompaniesHouseClient("bad") as ch, pytest.raises(CompaniesHouseError, match="API key"):
         ch.profile("01234567")
+
+
+META = "https://document-api.company-information.service.gov.uk/document/abc"
+STORAGE = "https://storage.example.com/abc.pdf"
+
+
+@pytest.fixture
+def sleeps(monkeypatch):
+    """Record the pauses between retries instead of waiting them out."""
+    waits: list[float] = []
+    monkeypatch.setattr("time.sleep", waits.append)
+    return waits
+
+
+@respx.mock
+@pytest.mark.parametrize("status", [502, 503, 504])
+def test_retries_gateway_error_then_succeeds(sleeps, status):
+    route = respx.get(META)
+    route.side_effect = [
+        httpx.Response(status),
+        httpx.Response(200, json={"resources": {"application/pdf": {}}}),
+    ]
+    with CompaniesHouseClient("test-key") as ch:
+        assert "application/pdf" in ch.document_formats(META)
+    assert route.call_count == 2
+    assert sleeps == [1.0]
+
+
+@respx.mock
+def test_retries_gateway_error_from_document_storage(sleeps):
+    api = respx.get(f"{META}/content").respond(302, headers={"Location": STORAGE})
+    storage = respx.get(STORAGE)
+    storage.side_effect = [httpx.Response(502), httpx.Response(200, content=b"%PDF")]
+    with CompaniesHouseClient("test-key") as ch:
+        assert ch.document_content(META, "application/pdf") == b"%PDF"
+    assert api.call_count == 1
+    assert storage.call_count == 2
+    assert sleeps == [1.0]
+
+
+@respx.mock
+@pytest.mark.parametrize("failing", ["api", "storage"])
+def test_gives_up_on_persistent_gateway_error(sleeps, failing):
+    api = respx.get(f"{META}/content").respond(302, headers={"Location": STORAGE})
+    storage = respx.get(STORAGE).respond(502)
+    if failing == "api":
+        api.respond(502)
+    with CompaniesHouseClient("test-key") as ch, pytest.raises(
+            CompaniesHouseError, match="document download failed: 502"):
+        ch.document_content(META, "application/pdf")
+    assert (api if failing == "api" else storage).call_count == 3
+    assert sleeps == [1.0, 3.0]
+
+
+@respx.mock
+def test_other_server_errors_are_not_retried(sleeps):
+    route = respx.get(META).respond(500)
+    with CompaniesHouseClient("test-key") as ch, pytest.raises(CompaniesHouseError, match="500"):
+        ch.document_formats(META)
+    assert route.call_count == 1
+    assert sleeps == []

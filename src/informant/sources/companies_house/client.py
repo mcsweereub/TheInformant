@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -23,6 +24,10 @@ DOCUMENT_API = "https://document-api.company-information.service.gov.uk"
 MAX_DOCUMENT_BYTES = 20_000_000
 # Scanned group accounts run long, so the accounts readers allow more.
 MAX_SCAN_BYTES = 100_000_000
+# Passing server faults that usually clear on a second try, and the pause in
+# seconds before each retry.
+GATEWAY_ERRORS = (502, 503, 504)
+GATEWAY_BACKOFF = (1.0, 3.0)
 
 # e.g. 00445790, SC123456, OC301234, NI012345
 COMPANY_NUMBER_RE = re.compile(r"^(?:[A-Z]{2}\d{6}|\d{8})$")
@@ -50,6 +55,18 @@ class CompaniesHouseAuthError(CompaniesHouseError, ConfigError):
 class CompanyNotFoundError(CompaniesHouseError, NotFoundError):
     code = NotFoundError.code
     exit_code = NotFoundError.exit_code
+
+
+def _retry_gateway_errors(send: Callable[[], httpx.Response]) -> httpx.Response:
+    """Call `send`, repeating it after a pause while it returns a gateway error.
+    The last response is returned either way, for the caller to check."""
+    resp = send()
+    for wait in GATEWAY_BACKOFF:
+        if resp.status_code not in GATEWAY_ERRORS:
+            break
+        time.sleep(wait)
+        resp = send()
+    return resp
 
 
 @dataclass
@@ -96,10 +113,11 @@ class CompaniesHouseClient:
 
     def _request(self, path: str, *, params: dict | None = None,
                  headers: dict | None = None) -> httpx.Response:
-        """GET with retry on rate limiting. `path` may be a full URL (document API)."""
+        """GET with retry on rate limiting and gateway errors. `path` may be a full URL (document API)."""
         for attempt in range(self._max_retries + 1):
             try:
-                resp = self._http.get(path, params=params or None, headers=headers)
+                resp = _retry_gateway_errors(
+                    lambda: self._http.get(path, params=params or None, headers=headers))
             except httpx.HTTPError as e:
                 raise CompaniesHouseError(
                     f"Could not reach Companies House ({type(e).__name__})."
@@ -216,7 +234,9 @@ class CompaniesHouseClient:
             # The API redirects to a pre-signed storage URL, which rejects requests
             # that also carry our API key, so follow it with a plain client.
             try:
-                resp = httpx.get(resp.headers["location"], timeout=60, follow_redirects=True)
+                url = resp.headers["location"]
+                resp = _retry_gateway_errors(
+                    lambda: httpx.get(url, timeout=60, follow_redirects=True))
             except httpx.HTTPError as e:
                 raise CompaniesHouseError(f"document download failed ({type(e).__name__})") from e
         if resp.is_error:
