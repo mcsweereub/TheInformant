@@ -199,15 +199,20 @@ def select_pages(texts: list[str], *, figure_pages: int = 6, other_pages: int = 
 #
 # Cutting out the strategic report exactly is fragile (numbered sections inside it, missing from
 # the contents list, odd section names), so take every page before the auditor's report, plus the
-# turnover or segment note. Only a long glossy report is cut finer. Not yet used by the lookup.
+# turnover or segment note. Only a long glossy report is cut finer: to the strategic report, plus
+# the chairman's, chief executive's and financial reviews wherever they are. Not yet used by the
+# lookup.
 
-LONG_FRONT = 40  # pages: above this, cut down to the strategic report
+LONG_FRONT = 40  # pages: above this, cut down
 MAX_NOTE_PAGES = 4
+MIN_APPROVAL_PAGE = 10  # an "approved" sentence before this is only talking about the report
+MAX_SECTION_GAP = 2  # untitled pages bridged between two titled pages of one section
 
 _APOSTROPHE = r"\s*['’‘`´]?\s*"
 # "Independent auditor's report", also "... to the members of X Limited" and "Report of the
 # independent auditors". Nothing else may follow: "...report on page 90" is a cross-reference.
 _AUDIT_HEADING = re.compile(
+    rf"([\w&]+(\s+[\w&]+){{0,2}}\s+llp{_APOSTROPHE}s?\s+)?"  # "KPMG LLP's Independent ..."
     rf"(independent\s+auditor{_APOSTROPHE}s?{_APOSTROPHE}report|report\s+of\s+the\s+independent\s+auditors?)"
     r"(\s+to(\s+the)?(\s+(members?|shareholders?)\b.*)?|\s*\(continued\))?", re.I)  # "to the" may wrap
 # What an auditor's report says on its first page: tells it from a list of sections.
@@ -216,7 +221,24 @@ _STRATEGIC_HEADING = re.compile(
     r"(group\s+)?strategic\s+report(\s*\(continued\)|\s+for\s+the\s+.*|\s*[-–—~:]\s*.*)?", re.I)
 _NEXT_SECTION_HEADING = re.compile(
     rf"((directors{_APOSTROPHE}report|report\s+of\s+the\s+directors)(\s+for\s+the\s+.*)?|"
-    r"(corporate\s+)?governance(\s+report)?)", re.I)
+    r"(corporate\s+)?governance(\s+(report|overview))?)", re.I)
+# Glossy reports print these as navigation tabs across the top of every page.
+_NAV_TABS = re.compile(r"strategic\s*report|financial\s+statements", re.I)
+_STRATEGIC_APPROVED = re.compile(
+    r"\bstrategic\s+report\b[^.]{0,120}?\b(was|were|has\s+been)\s+approved\b[^.]{0,60}?\b(board|directors)\b",
+    re.I)
+# The sections outside the strategic report's own pages that explain the results.
+_CHAIR = r"(chairman|chairwoman|chairperson|chair)"
+_CHIEF = r"(chief\s+executive(\s+officer)?|ceo)"
+_FINANCE = r"(chief\s+financial\s+officer|cfo|finance\s+director)"
+_OWN = rf"{_APOSTROPHE}s?{_APOSTROPHE}"
+_TAIL = r"(\s*\(?cont\w*\)?|\s+section\s+\d+)?"  # OCR reads "continued" many ways
+_REVIEW = r"(statement|review|report|letter)"
+_SECTIONS = tuple(re.compile(rf"(?:{p}){_TAIL}", re.I) for p in (
+    rf"(executive\s+)?{_CHAIR}{_OWN}(and\s+{_CHIEF}{_OWN})?{_REVIEW}|letter\s+from\s+the\s+{_CHAIR}",
+    rf"(group\s+)?{_CHIEF}{_OWN}{_REVIEW}|letter\s+from\s+the\s+{_CHIEF}",
+    rf"(group\s+)?((financial|finance)\s+review|{_FINANCE}{_OWN}{_REVIEW})",
+))
 _NOTE_HEADING = re.compile(
     r"((analysis\s+of\s+)?(group\s+)?(turnover|revenue)(\s+(and|&)\s+(segment(al)?\s+\w+|"
     r"(operating\s+)?(profit|loss)\b.*))?|"
@@ -272,23 +294,84 @@ def _statement_page(texts: list[str]) -> int | None:
     return None
 
 
+def _near_top(text: str, pattern: re.Pattern[str]) -> bool:
+    at = _heading_at(text, pattern)
+    return at is not None and at < 10
+
+
+def _starts_next_section(text: str) -> bool:
+    """A new section starts at the top of a page. "Governance" lower down, or under a
+    "Strategic report" running header, is a subheading inside the report."""
+    at = _heading_at(text, _NEXT_SECTION_HEADING)
+    if at is None or at >= 6 or _heading_at(text, _STRATEGIC_HEADING) is not None:
+        return False
+    lines = [line for line in text.splitlines() if line.strip()]
+    bare = lines[at].strip(" \t|_—–-").lower() == "governance"
+    return not (bare and _NAV_TABS.search("\n".join(lines[:6])))  # else it's only a tab
+
+
 def _strategic_report_span(texts: list[str], end: int) -> tuple[int, int] | None:
     """(first, one past last) page of the strategic report within texts[:end]."""
+    # A heading is near the top: further down, "Strategic Report" is a wrapped mention of it.
     # A list of sections names the auditor's report too, even when OCR loses its "Contents" title.
     start = next((i for i in range(end) if not _is_contents(texts[i])
                   and _heading_at(texts[i], _AUDIT_HEADING) is None
-                  and _heading_at(texts[i], _STRATEGIC_HEADING) is not None), None)
+                  and _near_top(texts[i], _STRATEGIC_HEADING)), None)
+    # "The Strategic Report was approved by the Board" is the surest end, heading or not.
+    approved = next((i for i in range(MIN_APPROVAL_PAGE - 1, end)
+                     if _STRATEGIC_APPROVED.search(" ".join(texts[i].split()))), None)
+    if approved is not None:
+        return (start if start is not None and start <= approved else 0), approved + 1
     if start is None:
         return None
     for i in range(start, end):
         if _APPROVAL.search(texts[i]) and _SIGNED.search(texts[i]):
             return start, i + 1
-        # A new section starts at the top of a page. "Governance" lower down, or under a
-        # "Strategic report" running header, is a subheading inside the report.
-        at = _heading_at(texts[i], _NEXT_SECTION_HEADING) if i > start else None
-        if at is not None and at < 6 and _heading_at(texts[i], _STRATEGIC_HEADING) is None:
+        if i > start and _starts_next_section(texts[i]):
             return start, i
     return start, end
+
+
+def _titled_sections(text: str) -> tuple[set[int], set[int]]:
+    """Which of _SECTIONS the page names on a line of their own: (near the top, anywhere).
+    Large headings often break over two or three lines."""
+    lines = [line for line in text.splitlines() if line.strip()]
+    top: set[int] = set()
+    anywhere: set[int] = set()
+    for i in range(len(lines)):
+        for size in (1, 2, 3):
+            joined = re.sub(r"[.,]", "", " ".join(lines[i:i + size]))
+            joined = re.sub(r"^[\W_]*(\d{1,3}\b[\W_]*)?|[\W_]+$", "", joined)
+            for kind, pattern in enumerate(_SECTIONS):
+                if pattern.fullmatch(joined):
+                    anywhere.add(kind)
+                    if i < 10:
+                        top.add(kind)
+    return top, anywhere
+
+
+def _review_pages(texts: list[str], end: int) -> set[int]:
+    """Pages of the chairman's and chief executive's statements and the financial review: those
+    headed so, the untitled pages between them, and one after (where the section runs on)."""
+    titled: list[list[int]] = [[] for _ in _SECTIONS]
+    for i in range(end):
+        top, anywhere = _titled_sections(texts[i])
+        head = "\n".join([line for line in texts[i].splitlines() if line.strip()][:8]).lower()
+        # A page naming two of them lists the sections; committee chairs write letters too.
+        if len(anywhere) > 1 or _is_contents(texts[i]) or "committee" in head:
+            continue
+        for kind in top:
+            titled[kind].append(i)
+    pages: set[int] = set()
+    for found in titled:
+        for before, after in zip(found, found[1:], strict=False):
+            if after - before <= MAX_SECTION_GAP + 1:
+                pages.update(range(before, after))
+        for i in found:
+            pages.add(i)
+            if i + 1 not in found and i + 1 < end:
+                pages.add(i + 1)
+    return pages
 
 
 def _has_note_below(below: list[str]) -> bool:
@@ -331,15 +414,16 @@ def narrative_pages(texts: list[str]) -> tuple[list[PdfPage], list[str]]:
             end = len(texts)
             notes.append("no auditor's report or financial statement found: took the whole document")
 
-    start, stop = 0, end
+    front: set[int] = set(range(end))
     if end > LONG_FRONT:
         span = _strategic_report_span(texts, end)
         if span is None:
-            notes.append(f"long front part ({end} pages) with no page headed 'Strategic report': kept it all")
+            notes.append(f"long front part ({end} pages): found neither a 'Strategic report' heading "
+                         "nor its approval, so kept it all")
         else:
-            start, stop = span
+            front = set(range(*span)) | _review_pages(texts, end)
 
-    chosen = {i: PdfPage(i + 1, texts[i], ["narrative"]) for i in range(start, stop)}
+    chosen = {i: PdfPage(i + 1, texts[i], ["narrative"]) for i in front}
     # Notes follow the statements. Some listed companies put the auditor's report after both.
     statements = _statement_page(texts)
     if statements is None:

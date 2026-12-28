@@ -163,3 +163,76 @@ def test_a_table_under_a_second_heading_on_the_page_counts():
                       "Grocery 7,967 7,443", "Home 1,977 1,978"])
     pages, _ = narrative_pages([STRATEGIC, AUDIT, STATEMENT, page, FILLER])
     assert 4 in numbers(pages, "turnover_note")
+
+
+def long_report(at: dict[int, str], pages: int = 60) -> list[str]:
+    """A long front part, then the auditor's report: `at` maps page numbers to their text."""
+    return [at.get(n, FILLER) for n in range(1, pages + 1)] + [AUDIT, STATEMENT]
+
+
+def test_long_report_also_keeps_the_statements_and_financial_review_outside_the_strategic_report():
+    texts = long_report({
+        3: "CHAIRMAN'S STATEMENT\nSales rose.",
+        4: "CHAIRMAN'S STATEMENT continued\nCosts rose too.",
+        8: "Our year\nCHIEF EXECUTIVE\nOFFICER'S REVIEW\nWe opened depots.",
+        20: "STRATEGIC REPORT", 22: "Directors' report",
+        30: "20 / Example Widgets\nFinancial Review\nMargins fell.",
+    })
+    pages, notes = narrative_pages(texts)
+    # each statement, and the page it may run on to
+    assert numbers(pages) == [3, 4, 5, 8, 9, 20, 21, 30, 31]
+    assert notes == []
+
+
+def test_untitled_pages_between_titled_pages_of_one_section_are_kept():
+    texts = long_report({3: "Chair's statement", 6: "Chair's statement (continued)", 20: "Strategic report",
+                         21: "Directors' report"})
+    assert numbers(narrative_pages(texts)[0]) == [3, 4, 5, 6, 7, 20]
+
+
+def test_lists_of_sections_and_committee_letters_are_not_the_statements():
+    texts = long_report({
+        2: "Inside this report\n8 Chair's statement\n10 Chief Executive's review",
+        15: "Strategic report", 16: "Directors' report",
+        30: "Remuneration Committee report\nChair's letter",
+        35: "The work is described in the\nfinancial review on page 30.",
+    })
+    assert numbers(narrative_pages(texts)[0]) == [15]
+
+
+def test_no_heading_stops_where_the_strategic_report_was_approved():
+    approved = "Viability\nThe Strategic Report was approved by the Board on 3 March\nand signed."
+    pages, notes = narrative_pages(long_report({30: approved}))
+    assert numbers(pages) == list(range(1, 31))
+    assert notes == []
+
+
+def test_approval_sentence_ends_a_report_past_the_next_section_rule():
+    texts = long_report({
+        2: "Strategic report", 12: "Governance\nHow the board manages climate risk.",
+        30: "This Strategic Report, which was approved by the Board, is on pages 1 to 30.",
+    })
+    assert numbers(narrative_pages(texts)[0]) == list(range(2, 31))
+
+
+def test_a_wrapped_mention_low_on_a_page_is_not_the_strategic_report_heading():
+    mention = "\n".join(["Directors' report", *["Other matters are set out in the"] * 10,
+                         "Strategic report", "which begins this document."])
+    pages, notes = narrative_pages(long_report({50: mention}))
+    assert numbers(pages) == list(range(1, 61))
+    assert "kept it all" in notes[0]
+
+
+def test_a_governance_navigation_tab_does_not_end_the_strategic_report():
+    tabbed = "STRATEGIC REPORT\nGOVERNANCE\nFINANCIAL STATEMENTS\nOur markets"
+    overview = "STRATEGIC REPORT GOVERNANCE\nFINANCIAL STATEMENTS\nGOVERNANCE OVERVIEW"
+    texts = long_report({2: "Strategic report", 3: tabbed, 4: tabbed.replace("STRATEGIC REPORT", "H STRATEGIC REPORT"),
+                         20: overview})
+    assert numbers(narrative_pages(texts)[0]) == list(range(2, 20))
+
+
+def test_auditors_report_headed_with_the_firms_name_is_found():
+    audit = "KPMG LLP\u2019s Independent auditor's report\nOur opinion\nIn our opinion the accounts are true."
+    pages, notes = narrative_pages([STRATEGIC, DIRECTORS, audit, STATEMENT])
+    assert numbers(pages) == [1, 2]
+    assert notes == []
