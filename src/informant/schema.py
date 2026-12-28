@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
 from .sectors import NOT_APPLICABLE, Sector, sector_of
 
-SCHEMA_VERSION = "0.22.0"
+SCHEMA_VERSION = "0.23.0"
 
 SourceName = Literal[
     "companies_house",
@@ -261,8 +261,21 @@ class AccountsRead(BaseModel):
     dropped: int = 0  # reasons that failed a check
 
 
+class ParentAccounts(BaseModel):
+    """A parent company's group accounts, filed on this company's own record (filing type
+    PARENT_ACC, usually so that this company can skip its own audit). Everything in the
+    document is about the parent's group: never treat it as this company's."""
+
+    period_end: date | None = None  # None: the register's description gave no date
+    filed_on: date | None = None
+    description: str | None = None  # as the register words it
+    pages: int | None = None
+    document_url: str | None = None
+
+
 class Financials(Sourced):
-    """Figures from filed accounts, newest period first."""
+    """Figures from filed accounts, newest period first. Apart from `parent_accounts`,
+    everything here is the company's own."""
 
     periods: list[FinancialPeriod] = Field(default_factory=list)
     latest_filing_format: Literal["ixbrl", "pdf"] | None = None  # how the newest accounts were filed
@@ -273,6 +286,7 @@ class Financials(Sourced):
     notes: list[str] = Field(default_factory=list)  # e.g. accounts filed as PDF only
     drivers: list[Driver] = Field(default_factory=list)  # newest year first
     accounts_read: list[AccountsRead] = Field(default_factory=list)  # filings read for reasons
+    parent_accounts: list[ParentAccounts] = Field(default_factory=list)  # newest year first
     # (statement, document URL) about political donations, found while reading the
     # accounts; the pipeline moves it to political_donations. Not part of the output.
     _political_statement: tuple[str, str | None] | None = PrivateAttr(default=None)

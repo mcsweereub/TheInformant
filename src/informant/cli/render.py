@@ -59,6 +59,23 @@ def _print_reasons(profile: CompanyProfile) -> None:
                 say(f'      p.{c.page}: "{c.quote}"')
 
 
+def _print_parent_accounts(profile: CompanyProfile) -> None:
+    """Links to the parent's group accounts, set apart from the company's own."""
+    held = profile.financials.parent_accounts
+    if not held:
+        return
+
+    def say(line: str) -> None:
+        out.print(line, highlight=False, markup=False, soft_wrap=True)  # keep links whole
+
+    say("Parent company's group accounts, filed on this company's record. The figures and "
+        "explanations in them are the group's, not this company's:")
+    for p in held[:11]:
+        year = f"year to {p.period_end}" if p.period_end else p.description or "year not stated"
+        length = f" ({p.pages} pages)" if p.pages else ""
+        say(f"  {year}{length}: {p.document_url or 'no link'}")
+
+
 def _print_registry(profile: CompanyProfile) -> None:
     fin, own = profile.financials, profile.ownership
     if fin.periods:
@@ -88,6 +105,7 @@ def _print_registry(profile: CompanyProfile) -> None:
         if value:
             out.print(f"{label}: {value}", highlight=False)
     _print_reasons(profile)
+    _print_parent_accounts(profile)
     for note in fin.notes:
         out.print(f"  [dim]accounts: {escape(note)}[/dim]", highlight=False)
 
