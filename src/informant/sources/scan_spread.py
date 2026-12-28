@@ -1,0 +1,88 @@
+"""Group and company (or charity) statements printed side by side.
+
+Two shapes. Some filings are scanned two sheets to one sideways page, each half with its own
+heading and row labels: read as one page, figures from the two sides get mixed (measured: a
+charity's balance sheet taken for the group's). Such a page is cut at its blank middle margin
+and each half is treated as a page. Others are one table with a pair of year columns for the
+group and another for the company: the headings above say which is which.
+"""
+
+from __future__ import annotations
+
+import re
+
+from PIL import Image
+
+_GROUP = re.compile(r"consolidated|\bgroup\b", re.I)
+_COMPANY = re.compile(r"\b(company|charity|parent|society|association|trust)\b", re.I)
+# A page heading: enough to say that a half is a page of its own, not the rest of a table.
+_TITLE = re.compile(r"balance sheet|statement|\baccount\b|\bnotes to\b|\breport\b", re.I)
+
+
+# --- two sheets scanned as one sideways page ----------------------------------------------------
+
+
+def gutter(img: Image.Image) -> int | None:
+    """The x to cut at if the page is wide and has a blank vertical band down its middle."""
+    width, height = img.size
+    if width < 1.2 * height:
+        return None
+    # The top and bottom tenth are left out: scanner borders run right across them.
+    ink = img.crop((0, height // 10, width, height - height // 10)).point(lambda p: 255 if p < 128 else 0)
+    # Share of dark pixels in each of 500 vertical strips (0-255); a speck or two is allowed.
+    strips = list(ink.resize((500, 1), Image.BOX).tobytes())
+    best = (0, 0)
+    start = None
+    for i in range(150, 351):  # the middle 40% of the page
+        if i < 350 and strips[i] <= 1:
+            start = i if start is None else start
+        elif start is not None:
+            if i - start > best[1] - best[0]:
+                best = (start, i)
+            start = None
+    a, b = best
+    # At least 5% of the width, reaching the centre, with print on both sides.
+    if b - a < 25 or b < 200 or a > 300 or max(strips[:a], default=0) <= 1 or max(strips[b:]) <= 1:
+        return None
+    return round((a + b) / 2 * width / 500)
+
+
+def own_page(text: str) -> bool:
+    """Whether the OCR text of one half reads like a page of its own. The other half of a
+    wide table has no heading, and a "(continued)" half belongs with what came before."""
+    top = [line for line in text.splitlines() if line.strip()][:8]
+    return any(_TITLE.search(line) for line in top) and not any(re.search("continued", x, re.I) for x in top)
+
+
+def owner(heading: str) -> str | None:
+    """"group", "company" or None (the heading doesn't say)."""
+    if _GROUP.search(heading):
+        return "group"
+    return "company" if _COMPANY.search(heading) else None
+
+
+# --- one table with a pair of year columns for each ----------------------------------------------
+
+
+def group_pair(words: list, xs: list[float], years: list[str], header_y: float) -> int | None:
+    """For year headings that repeat a pair ("2025 2024 2025 2024"): which pair is the
+    group's, 0 (left) or 1 (right); None when the headings don't say. `xs` are the centres of
+    the four headings."""
+    heights = sorted(w.y1 - w.y0 for w in words)
+    h = heights[len(heights) // 2]
+    spacing = min(b - a for a, b in zip(xs, xs[1:], strict=False))
+    middle = (xs[1] + xs[2]) / 2
+    votes = set()
+    for w in words:
+        centre = (w.x0 + w.x1) / 2
+        if not (header_y - 6 * h <= w.yc <= header_y + 2 * h and centre > xs[0] - 0.6 * spacing):
+            continue
+        who = owner(w.text)
+        if who:
+            pair = 0 if centre < middle else 1
+            votes.add(pair if who == "group" else 1 - pair)
+    return votes.pop() if len(votes) == 1 else None
+
+
+def repeats_a_pair(years: list[str]) -> bool:
+    return len(years) == 4 and years[0] != years[1] and years[:2] == years[2:]

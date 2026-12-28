@@ -18,6 +18,7 @@ from datetime import date
 from ..sectors import NOT_APPLICABLE, Sector
 from .scan_ocr import (
     RAPID_WIDTH,
+    PageRef,
     ScanPdf,
     Word,
     find_pages,
@@ -29,7 +30,7 @@ from .scan_ocr import (
 )
 from .scan_table import STATEMENT_OF, Row, Table, figures_from, parse_number, parse_table, pick
 
-VERSION = 3  # bump when the reading rules change, so cached readings are redone
+VERSION = 4  # bump when the reading rules change, so cached readings are redone
 # The headline figures to look for on each statement, by kind of company.
 WANTED = {
     None: {"pl": ("turnover", "profit_before_tax"), "bs": ("net_assets", "cash"), "cf": ()},
@@ -65,8 +66,9 @@ def currency_of(words: list[Word]) -> str:
     return "GBP"
 
 
-def _table(pdf: ScanPdf, number: int, engine: str, wanted: tuple[str, ...]):
-    img = pdf.image(number)
+def _table(pdf: ScanPdf, ref: PageRef, engine: str, wanted: tuple[str, ...]):
+    """The table on a page, or on one half of a sideways page (see scan_ocr.choose)."""
+    img = pdf.image(ref) if isinstance(ref, int) else pdf.image(ref[0], ref[1])
     if img is None:
         return None, []
     if engine == "rapid":
@@ -97,7 +99,17 @@ def _join(first: Table, second: Table) -> Table:
                  first.unsure or second.unsure)
 
 
-def _other_half(pdf: ScanPdf, number: int, engine: str, table: Table, words: list[Word]):
+def _neighbour(pdf: ScanPdf, ref: PageRef, step: int) -> PageRef | None:
+    """The page before or after; beside a half page that is its other half."""
+    if not isinstance(ref, int):
+        number, side, unsure = ref
+        if 0 <= side + step <= 1:
+            return [number, side + step, unsure]
+        ref = number
+    return ref + step if 0 <= ref + step < len(pdf) else None
+
+
+def _other_half(pdf: ScanPdf, ref: PageRef, engine: str, table: Table, words: list[Word]):
     """An insurer's statutory profit and loss account is a technical account (premiums) and a
     non-technical account (profit before tax), often on two pages. Returns the joined table and
     both pages' words; the arguments unchanged if this page isn't one half of such a pair."""
@@ -108,9 +120,10 @@ def _other_half(pdf: ScanPdf, number: int, engine: str, table: Table, words: lis
         step, needed = 1, ("profit_before_tax",)
     else:
         return table, words
-    if any(pick(table, f) for f in needed) or not 0 <= number + step < len(pdf):
+    beside = _neighbour(pdf, ref, step)
+    if any(pick(table, f) for f in needed) or beside is None:
         return table, words
-    other, more = _table(pdf, number + step, engine, needed)
+    other, more = _table(pdf, beside, engine, needed)
     if other is None or not any(pick(other, f) for f in needed):
         return table, words
     first, second = (table, other) if step == 1 else (other, table)
@@ -122,15 +135,18 @@ def read_filing(pdf: ScanPdf, pages: dict[str, list[int]], engine: str,
     """{"currency": "GBP", "readings": {"turnover/cur": {...}, ...}}"""
     tables, page_of, seen = {}, {}, []
     for statement in ("pl", "bs", "cf"):
-        for number in pages.get(statement, [])[:2]:
+        for ref in pages.get(statement, [])[:2]:
             wanted = WANTED[sector][statement]
-            table, words = _table(pdf, number, engine, wanted)
+            table, words = _table(pdf, ref, engine, wanted)
             if table is None:
                 continue
+            if not isinstance(ref, int) and ref[2]:
+                table.unsure = True  # two halves, and neither says which is the group's
             if statement == "pl" and sector == "insurer":
-                table, words = _other_half(pdf, number, engine, table, words)
+                table, words = _other_half(pdf, ref, engine, table, words)
             good = not wanted or any(pick(table, f) for f in wanted)
             if statement not in tables or good:
+                number = ref if isinstance(ref, int) else ref[0]
                 tables[statement], page_of[statement] = table, number + 1
             if good:
                 seen.extend(words)

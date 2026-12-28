@@ -1,0 +1,117 @@
+"""Run the scanned-accounts reader over downloaded filings, caching every OCR read.
+
+    uv run --extra scan python scripts/side_by_side/run.py SAMPLE_DIR DATA_DIR OUT.json [NUMBER ...]
+
+SAMPLE_DIR is claude-config/research/pdf-accounts/sample; DATA_DIR holds sample/<number>/*.pdf
+(see fetch.py). Reads are cached by the picture's content in DATA_DIR/ocr-cache, so only the
+first run is slow and a second run shows just what the parsing rules changed.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sys
+import threading
+import time
+from dataclasses import asdict
+from datetime import date
+from pathlib import Path
+
+import pytesseract
+
+# "--code DIR" runs a saved copy of the reader instead (to measure "before" against "after").
+if "--code" in sys.argv:
+    _at = sys.argv.index("--code")
+    sys.path.insert(0, str(Path(sys.argv[_at + 1]).resolve()))
+    del sys.argv[_at:_at + 2]
+
+from informant.sectors import sector_of
+from informant.sources import scan_backfill as back
+from informant.sources import scan_ocr as ocr
+
+
+def key_of(img, tag: str) -> str:
+    h = hashlib.sha1(img.tobytes())
+    h.update(f"{img.size}{img.mode}{tag}".encode())
+    return h.hexdigest()
+
+
+class Disk:
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+        folder.mkdir(parents=True, exist_ok=True)
+
+    def get(self, key: str, make):
+        path = self.folder / f"{key}.json"
+        if path.exists():
+            return json.loads(path.read_text(encoding="utf-8"))
+        value = make()
+        part = self.folder / f"{key}.{threading.get_ident()}.part"
+        part.write_text(json.dumps(value), encoding="utf-8")
+        os.replace(part, path)
+        return value
+
+
+def cache_ocr(data: Path) -> None:
+    """Point the reader's three OCR calls at the disk cache."""
+    disk = Disk(data / "ocr-cache")
+    real_words, real_rapid, real_string = ocr.tesseract_words, ocr.rapid_words, pytesseract.image_to_string
+
+    def words(img, psm):
+        got = disk.get(key_of(img, f"tess{psm}"), lambda: [asdict(w) for w in real_words(img, psm)])
+        return [ocr.Word(**w) for w in got]
+
+    def rapid(img):
+        got = disk.get(key_of(img, "rapid"), lambda: [asdict(w) for w in real_rapid(img)])
+        return [ocr.Word(**w) for w in got]
+
+    pytesseract.image_to_string = lambda img, config="": disk.get(
+        key_of(img, f"str{config}"), lambda: real_string(img, config=config))
+    ocr.tesseract_words = back.tesseract_words = words
+    ocr.rapid_words = back.rapid_words = rapid
+
+
+class Memory:
+    """The reader's cache interface, so we can see what each engine read."""
+
+    def __init__(self) -> None:
+        self.data: dict = {}
+
+    def get(self, key):
+        return None
+
+    def put(self, key, value) -> None:
+        self.data[key] = value
+
+
+def companies(sample: Path) -> list[dict]:
+    out = []
+    for name in ("sample.json", "holdout.json"):
+        out += json.loads((sample / name).read_text(encoding="utf-8"))["accepted"]
+    return out
+
+
+def main() -> None:
+    sample, data, target, only = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]), set(sys.argv[4:])
+    cache_ocr(data)
+    chosen = [c for c in companies(sample) if not only or c["number"] in only]
+    out, start = {}, time.time()
+    for n, company in enumerate(chosen, 1):
+        number = company["number"]
+        memory, filings = Memory(), []
+        for f in company["filings"]:
+            path = data / "sample" / number / f"{f['made_up']}.pdf"
+            ref = f"{number}/{f['made_up']}"
+            filings.append(back.Filing(date.fromisoformat(f["made_up"]), f["filed"], ref, ref, path.read_bytes))
+        periods, notes = back.backfill(filings, cache=memory, sector=sector_of(company["sic"]))
+        out[number] = {"periods": periods, "notes": notes,
+                       "filings": {k.split("#")[0]: v for k, v in memory.data.items()}}
+        print(f"{n}/{len(chosen)} {number} {time.time() - start:.0f}s", flush=True)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(out, indent=1), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

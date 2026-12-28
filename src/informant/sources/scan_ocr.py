@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from PIL import Image, ImageFilter, ImageOps
 
 from .accounts_pdf import tesseract_path
+from .scan_spread import gutter, own_page, owner
 
 # One thread per Tesseract process; pages run in parallel instead.
 os.environ.setdefault("OMP_THREAD_LIMIT", "1")
@@ -69,8 +70,9 @@ class ScanPdf:
     def __len__(self) -> int:
         return len(self._reader.pages)
 
-    def image(self, number: int) -> Image.Image | None:
-        """The page's scan as filed, upright, greyscale. `number` is 0-based."""
+    def image(self, number: int, side: int | None = None) -> Image.Image | None:
+        """The page's scan as filed, upright, greyscale. `number` is 0-based. `side` 0 or 1
+        is the left or right half of a page that holds two side by side."""
         try:
             with self._lock:
                 page = self._reader.pages[number]
@@ -78,7 +80,13 @@ class ScanPdf:
                 rotation = page.rotation
         except Exception:  # no image, or a damaged one
             return None
-        return img.rotate(-rotation, expand=True) if rotation else img
+        img = img.rotate(-rotation, expand=True) if rotation else img
+        if side is None:
+            return img
+        cut = gutter(img)
+        if cut is None:
+            return None
+        return img.crop((0, 0, cut, img.height) if side == 0 else (cut, 0, img.width, img.height))
 
 
 def resize_width(img: Image.Image, width: int) -> Image.Image:
@@ -213,37 +221,57 @@ def heading(text: str, pattern: re.Pattern[str]) -> str | None:
     return None
 
 
-def choose(texts: list[str], sector: str | None = None) -> dict[str, list[int]]:
-    """For each statement, up to three candidate pages (0-based), best first."""
-    chosen: dict[str, list[int]] = {}
+# A page to read: its 0-based number, or [number, side, unsure] for half of a sideways page.
+# (Lists, not tuples, so a cached reading comes back the same from JSON.)
+PageRef = int | list
+
+
+def choose(texts: list[str], sector: str | None = None,
+           units: list[tuple[int, int | None]] | None = None) -> dict[str, list[PageRef]]:
+    """For each statement, up to three candidate pages, best first. `units` says what each text
+    is: (page number, None) for a whole page, (page number, 0 or 1) for one half of it.
+
+    A half headed as the company's or charity's is never taken in group accounts. Where both
+    halves hold the same statement and neither heading says whose it is, both are unsure."""
+    units = units or [(i, None) for i in range(len(texts))]
+    chosen: dict[str, list[PageRef]] = {}
     must = {**MUST, "pl": SECTOR_PL.get(sector, MUST["pl"])}
-    for topic, pattern in TOPICS.items():
+    headings = {topic: [heading(t, pattern) for t in texts] for topic, pattern in TOPICS.items()}
+    group_accounts = any(h and owner(h) == "group" for found in headings.values() for h in found)
+    for topic in TOPICS:
+        found = headings[topic]
         scored = []
         for i, t in enumerate(texts):
-            h = heading(t, pattern)
+            h = found[i]
             if not h or re.search(r"notes? to|contents|continued", h, re.I):
+                continue
+            number, side = units[i]
+            if side is not None and owner(h) == "company" and group_accounts:
                 continue
             figures = len(_NUMBER.findall(t))
             if figures < 12:
                 continue
+            ref: PageRef = number
+            if side is not None:
+                unsure = owner(h) is None and any(
+                    u == (number, 1 - side) and found[j] and owner(found[j]) is None
+                    for j, u in enumerate(units))
+                ref = [number, side, unsure]
             scored.append((not restatement_note(h, t), 1 if must[topic].search(t) else 0,
-                           2 if _GROUP.search(h) else 1, figures, i))
-        scored.sort(reverse=True)
-        chosen[topic] = [i for *_, i in scored[:3]]
+                           2 if _GROUP.search(h) else 1, figures, i, ref))
+        scored.sort(key=lambda s: s[:5], reverse=True)
+        chosen[topic] = [s[-1] for s in scored[:3]]
     return chosen
 
 
-def find_pages(pdf: ScanPdf, workers: int, sector: str | None = None) -> dict[str, list[int]]:
+def find_pages(pdf: ScanPdf, workers: int, sector: str | None = None) -> dict[str, list[PageRef]]:
     """A quick read of every page. Note the measured code uses Tesseract's default page
     segmentation (psm 3) here, not psm 6."""
     import pytesseract
 
     pytesseract.pytesseract.tesseract_cmd = tesseract_path()
 
-    def quick(number: int, invert: bool = False) -> str:
-        img = pdf.image(number)
-        if img is None:
-            return ""
+    def read(img: Image.Image, invert: bool) -> str:
         img = resize_width(img, QUICK_WIDTH)
         if invert:
             mask = dark_mask(img)
@@ -255,11 +283,32 @@ def find_pages(pdf: ScanPdf, workers: int, sector: str | None = None) -> dict[st
         except Exception:
             return ""
 
+    def quick(number: int) -> list[tuple[int | None, str]]:
+        """[(None, the page's text)], or one entry per half for two pages side by side."""
+        img = pdf.image(number)
+        if img is None:
+            return [(None, "")]
+        cut = gutter(img)
+        if cut is not None:
+            halves = [read(img.crop((0, 0, cut, img.height)), False),
+                      read(img.crop((cut, 0, img.width, img.height)), False)]
+            if all(own_page(t) for t in halves):
+                return list(enumerate(halves))
+        return [(None, read(img, False))]
+
+    def inverted(unit: tuple[int, int | None]) -> str:
+        img = pdf.image(*unit)
+        return "" if img is None else read(img, True)
+
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        texts = list(pool.map(quick, range(len(pdf))))
-        chosen = choose(texts, sector)
+        units, texts = [], []
+        for number, parts in enumerate(pool.map(quick, range(len(pdf)))):
+            for side, text in parts:
+                units.append((number, side))
+                texts.append(text)
+        chosen = choose(texts, sector, units)
         if not chosen["pl"] or not chosen["bs"]:  # white-on-black headings? look again
-            again = list(pool.map(lambda n: quick(n, invert=True), range(len(pdf))))
-            second = choose([b or a for a, b in zip(texts, again, strict=True)], sector)
+            again = list(pool.map(inverted, units))
+            second = choose([b or a for a, b in zip(texts, again, strict=True)], sector, units)
             chosen = {k: chosen[k] or second[k] for k in chosen}
     return chosen
