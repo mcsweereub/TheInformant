@@ -249,5 +249,20 @@ recognised, and OCR lost the heading on the auditor's first page. Both had sent 
 Still open:
 
 - **Two-column pages** can be read across the columns, so a true quote fails the check. One record
-  was lost this way on one run (the charity's chair's statement).
+  was lost this way on one run (the charity's chair's statement). Changed since; see below.
 - Some records explain a budget or a financial position, not a change in a figure.
+
+## Two-column pages (28 December 2026)
+
+`sources/columns.py` now looks for a vertical gutter on each scanned narrative page, reads each column
+on its own, and keeps the cut only if both sides read as running text (so tables are read whole).
+
+**Not yet checked on a real scan**, including page 5 of the charity's 2024 accounts: the run that made the
+change could not download the filing. Invented pages (tilted, speckled, narrow gutter) keep their
+sentences together, but plain whole-page reading managed those too, so they do not reproduce the fault.
+
+To check: download the accounts to 2024-12-31 of company 03690871 from Companies House, then
+
+    uv run python -I scripts/page_text.py 2024-12-31.pdf 5
+
+The chair's sentences should run unbroken and the last line should say `gutter found: True`.
