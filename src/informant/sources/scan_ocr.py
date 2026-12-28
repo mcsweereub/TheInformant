@@ -154,17 +154,25 @@ def rapid_available() -> bool:
     return True
 
 
+def release_rapid() -> None:
+    """Drop the RapidOCR engine; the next read loads it again (under 2 s). For long-running
+    programs: it gave back about 50 MB (scripts/rapid_memory.py). The imported libraries stay."""
+    global _rapid
+    _rapid = None
+
+
 def rapid_words(img: Image.Image) -> list[Word]:
     """RapidOCR returns text lines; spread each line's box across its words. Boxes come back in
     the coordinates of the image passed in (already resized by the caller)."""
     global _rapid
     import numpy as np
 
-    if _rapid is None:
+    engine = _rapid  # held here so release_rapid() in another thread can't pull it away
+    if engine is None:
         from rapidocr import RapidOCR
 
-        _rapid = RapidOCR(params={"Global.log_level": "error"})
-    result = _rapid(np.array(img.convert("RGB")))
+        engine = _rapid = RapidOCR(params={"Global.log_level": "error"})
+    result = engine(np.array(img.convert("RGB")))
     if result.boxes is None:
         return []
     out: list[Word] = []
