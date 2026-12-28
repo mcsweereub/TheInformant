@@ -16,7 +16,6 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, BeforeValidator, Field
 
 from ..sectors import Sector
-
 from .backends.base import CompleteFn
 from .evidence import (
     FINDINGS_GUIDE,
