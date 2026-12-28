@@ -36,6 +36,7 @@ from .companies_house.accounts import is_accounts_filing
 from .companies_house.client import CompaniesHouseClient, CompaniesHouseError
 from .companies_house.mapping import filing_document_url
 from .donations import political_statement
+from .group_note import PATTERN as GROUP_NOTE
 from .httpsafe import get_capped, safe_client
 from .website.extract import core_name, site_host
 
@@ -126,12 +127,7 @@ TOPICS: dict[str, tuple[re.Pattern[str], bool]] = {
     "parent": (re.compile(r"ultimate (parent|controlling party|holding company)", re.I), False),
     # The note naming the parent(s) whose group accounts include the company. It is running
     # text near the back, usually with no heading of its own.
-    "group_parent": (re.compile(
-        r"\b(smallest|largest)\b[^.]{0,60}?\b(group|undertakings?)\b|"
-        r"\b(group|consolidated)\s+(financial\s+statements|accounts)\b[^.]{0,120}?"
-        r"\b(drawn\s+up|obtained|available|include[sd]?)\b|"
-        r"\b(included|consolidated)\s+(with)?in\s+the\s+(group|consolidated)\s+"
-        r"(financial\s+statements|accounts)\b", re.I), False),
+    "group_parent": (GROUP_NOTE, False),
     "auditor": (re.compile(r"independent auditors?['’]? report", re.I), False),
     # Where a report says what is particular to the company, in its own terms.
     "strategy": (re.compile(r"(our strategy|business model|strategic report|review of the business|"

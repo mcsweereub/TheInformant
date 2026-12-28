@@ -332,6 +332,9 @@ class Financials(Sourced):
     # (statement, document URL) about political donations, found while reading the
     # accounts; the pipeline moves it to political_donations. Not part of the output.
     _political_statement: tuple[str, str | None] | None = PrivateAttr(default=None)
+    # (passages about group accounts, document URL) from the latest accounts when they are
+    # iXBRL; the pipeline reads the group parents from them. Not part of the output.
+    _group_note: tuple[str, str | None] | None = PrivateAttr(default=None)
     # The accounts filings that had no tagged figures (scans), newest first, for the
     # scanned-accounts reader. Not part of the output.
     _scanned: list[ScannedFiling] = PrivateAttr(default_factory=list)

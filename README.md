@@ -113,6 +113,15 @@ All of this is exact registry data: no LLM, no scraping, about 4 seconds per com
 
 `--registry basic` keeps just the core (and the flags that need only the core).
 
+## Group accounts parents
+
+A subsidiary's accounts notes must name who draws up the group accounts that include it. When
+the latest accounts are iXBRL, the passages about group accounts are cut from the document and
+an LLM reads `smallest_group_parent` and `largest_group_parent` from them (`accounts_parents`,
+full registry depth; skipped without an LLM or if no passage mentions group accounts). A name or
+address that isn't in those passages is dropped. `--no-pdf-accounts` doesn't turn this off;
+`--no-llm` does. For PDF-only accounts, step 2 below reads the same two fields.
+
 ## Scanned accounts
 
 Large companies file accounts that Companies House keeps only as scanned pages. Two steps read
@@ -592,8 +601,8 @@ informant --env-file C:/path/informant.env lookup ...   # use a different settin
 **Progress.** With `--progress`, each step writes one JSON line to stderr:
 `{"event": "progress", "stage": "crawl", "status": "done", "message": "5 pages read", "data": {...}, "ts": "..."}`.
 Stages, in order: `resolve`, `companies_house`, `registry_details`, `wikipedia`,
-`website_discovery`, `crawl`, `extract`, `llm`, `accounts_scan`, `accounts_pdf`, `accounts_reasons`,
-`parent_reasons`,
+`website_discovery`, `crawl`, `extract`, `llm`, `accounts_parents` (only when there is a note to read),
+`accounts_scan`, `accounts_pdf`, `accounts_reasons`, `parent_reasons`,
 `news`, `save`. Status is `started`, `done`,
 `skipped` or `failed`. `registry_details` also sends `progress` events naming each
 step ("Reading filed accounts", "Tracing ownership"...).
