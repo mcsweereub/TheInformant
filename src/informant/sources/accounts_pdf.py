@@ -213,21 +213,22 @@ _AUDIT_HEADING = re.compile(
 # What an auditor's report says on its first page: tells it from a list of sections.
 _AUDIT_BODY = re.compile(r"\bwe\s+have\s+audited\b|\bin\s+our\s+opinion\b|\bbasis\s+for\s+(our\s+)?opinion\b", re.I)
 _STRATEGIC_HEADING = re.compile(
-    r"(group\s+)?strategic\s+report(\s*\(continued\)|\s+for\s+the\s+.*)?", re.I)
+    r"(group\s+)?strategic\s+report(\s*\(continued\)|\s+for\s+the\s+.*|\s*[-–—~:]\s*.*)?", re.I)
 _NEXT_SECTION_HEADING = re.compile(
     rf"((directors{_APOSTROPHE}report|report\s+of\s+the\s+directors)(\s+for\s+the\s+.*)?|"
     r"(corporate\s+)?governance(\s+report)?)", re.I)
 _NOTE_HEADING = re.compile(
     r"((analysis\s+of\s+)?(group\s+)?(turnover|revenue)(\s+(and|&)\s+(segment(al)?\s+\w+|"
     r"(operating\s+)?(profit|loss)\b.*))?|"
-    r"(turnover|revenue)\s+from\s+contracts\s+with\s+customers|disaggregation\s+of\s+revenue|"
+    r"(turnover|revenue)\s+from\s+contracts\s+with\s+customers|disaggregation\s+of\s+revenue(\s+from\s+contracts\s+with\s+customers)?|"
     r"segment(al)?\s+(analysis|information|reporting)|(operating|business)\s+segments)"
-    r"(\s*\(continued\))?", re.I)
+    r"(\s*\(continued\))?[\s_.]*", re.I)  # OCR leaves specks after a heading
 _APPROVAL = re.compile(r"approved\b.{0,60}?\bby\s+(the\s+)?(board|directors)\b|\bapproved\s+by\s+and\s+signed\b",
                        re.I | re.S)
 _SIGNED = re.compile(r"signed\b.{0,40}?\bon\s+(its|their|the\s+board[^\n]{0,10}?)\s*behalf|by\s+order\s+of\s+the\s+board|"
                      r"signed\s+on\s+behalf\s+of\s+the\s+(board|directors)", re.I | re.S)
 _AMOUNT = re.compile(r"\d{1,3}(,\d{3})+|\b\d+\.\d\b")
+_SECTION_NUMBER = re.compile(r"^\s*\d{1,2}(\.\d{1,2})+\.?\s+(?=[A-Za-z])")  # "2.6 Cost of sales"
 # A note with no table that still answers the question: one business, one market, or won't say.
 _NOT_SPLIT = re.compile(
     r"seriously\s+prejudicial|not\s+been\s+disclosed|(one|single)\s+((class\s+of\s+)?business|segment|activity|"
@@ -239,7 +240,7 @@ def _heading_at(text: str, pattern: re.Pattern[str]) -> int | None:
     """Index, among the non-blank lines, of a line that is this heading and nothing else
     (after an optional section number)."""
     for i, raw in enumerate(line for line in text.splitlines() if line.strip()):
-        line = re.sub(r"^\s*(\d{1,3}[.,):]?\s+)?", "", raw).strip(" \t|_—–-")
+        line = re.sub(r"^\s*(\d{1,3}([.,]\d{1,2})*[.,):]?\s+)?", "", raw).strip(" \t|_—–-")
         if pattern.fullmatch(line):
             return i
     return None
@@ -273,7 +274,9 @@ def _statement_page(texts: list[str]) -> int | None:
 
 def _strategic_report_span(texts: list[str], end: int) -> tuple[int, int] | None:
     """(first, one past last) page of the strategic report within texts[:end]."""
+    # A list of sections names the auditor's report too, even when OCR loses its "Contents" title.
     start = next((i for i in range(end) if not _is_contents(texts[i])
+                  and _heading_at(texts[i], _AUDIT_HEADING) is None
                   and _heading_at(texts[i], _STRATEGIC_HEADING) is not None), None)
     if start is None:
         return None
@@ -288,20 +291,26 @@ def _strategic_report_span(texts: list[str], end: int) -> tuple[int, int] | None
     return start, end
 
 
+def _has_note_below(below: list[str]) -> bool:
+    amounts = sum(1 for line in below if _AMOUNT.search(_SECTION_NUMBER.sub("", line)))
+    return amounts >= 2 or bool(_NOT_SPLIT.search(" ".join(below)))
+
+
 def _note_pages(texts: list[str], after: int) -> list[int]:
     """Pages with the turnover or segment note: the heading, with amounts (or a refusal to
     give them) under it, which leaves out the accounting policy of the same name."""
     found: list[int] = []
     for i in range(after, len(texts)):
         lines = [line for line in texts[i].splitlines() if line.strip()]
-        at = _heading_at(texts[i], _NOTE_HEADING)
-        if at is None or _is_contents(texts[i]):
+        headings = [k for k, line in enumerate(lines) if _heading_at(line, _NOTE_HEADING) is not None]
+        if not headings or _is_contents(texts[i]):
             continue
         top = "\n".join(lines[:8])
         if any(_title_hit(top, TOPICS[t][0]) for t in ("income_statement", "balance_sheet")):
             continue  # "Turnover" as a line of the statement itself
-        below = lines[at + 1:at + 25]
-        if sum(1 for line in below if _AMOUNT.search(line)) < 2 and not _NOT_SPLIT.search(" ".join(below)):
+        # The table may sit under a second heading, below the policy on the same page.
+        at = next((k for k in headings if _has_note_below(lines[k + 1:k + 25])), None)
+        if at is None:
             continue
         found.append(i)
         if at > len(lines) * 2 / 3 and i + 1 < len(texts):
@@ -331,7 +340,11 @@ def narrative_pages(texts: list[str]) -> tuple[list[PdfPage], list[str]]:
             start, stop = span
 
     chosen = {i: PdfPage(i + 1, texts[i], ["narrative"]) for i in range(start, stop)}
-    for i in _note_pages(texts, end if end < len(texts) else 0):
+    # Notes follow the statements. Some listed companies put the auditor's report after both.
+    statements = _statement_page(texts)
+    if statements is None:
+        statements = end if end < len(texts) else 0
+    for i in _note_pages(texts, statements):
         chosen.setdefault(i, PdfPage(i + 1, texts[i])).topics.append("turnover_note")
     return [chosen[i] for i in sorted(chosen)], notes
 

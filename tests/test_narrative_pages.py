@@ -132,3 +132,34 @@ def test_a_note_number_misread_with_a_comma_is_still_found():
     note = "4, Revenue\nThe company operates within one business segment, in the United Kingdom."
     pages, _ = narrative_pages([STRATEGIC, AUDIT, STATEMENT, note])
     assert numbers(pages, "turnover_note") == [4]
+
+
+def test_auditors_report_after_the_notes():
+    note = "2.1 Segmental reporting\nUnited Kingdom 12,345 11,002\nEurope 2,000 1,900"
+    pages, _ = narrative_pages([STRATEGIC, DIRECTORS, STATEMENT, note, AUDIT])
+    assert numbers(pages, "turnover_note") == [4]
+
+
+def test_an_untitled_list_of_sections_is_not_the_start_of_a_long_strategic_report():
+    listing = "About us\n53 Strategic report\n60 Independent auditor's report\n75 Accounts"
+    texts = [COVER, listing, *[FILLER] * 45, STRATEGIC, FILLER, AUDIT]
+    assert numbers(narrative_pages(texts)[0]) == [48, 49]
+
+
+def test_section_numbers_under_a_policy_heading_are_not_amounts():
+    policy = "2.5 Revenue\nRevenue is recognised on delivery.\n2.6 Cost of sales\nCosts follow.\n2.7 Taxation"
+    pages, _ = narrative_pages([STRATEGIC, AUDIT, STATEMENT, policy])
+    assert numbers(pages, "turnover_note") == []
+
+
+def test_specks_after_a_note_heading_are_ignored():
+    pages, _ = narrative_pages([STRATEGIC, AUDIT, STATEMENT, NOTE.replace("3 Turnover", "1, Revenue _ .")])
+    assert numbers(pages, "turnover_note") == [4]
+
+
+def test_a_table_under_a_second_heading_on_the_page_counts():
+    page = "\n".join(["2.2 Revenue", *["The policy is described here."] * 30,
+                      "2.2.1 Disaggregation of revenue from contracts with customers",
+                      "Grocery 7,967 7,443", "Home 1,977 1,978"])
+    pages, _ = narrative_pages([STRATEGIC, AUDIT, STATEMENT, page, FILLER])
+    assert 4 in numbers(pages, "turnover_note")
