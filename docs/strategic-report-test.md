@@ -139,9 +139,7 @@ Fixed, each with a unit test on invented text:
 
 Still open:
 
-1. **Turnover note on listed groups is unreliable.** None found for Howdens, Card Factory or Dunelm; Marks and
-   Spencer gets the five-year record and Halfords the glossary of alternative performance measures. Some
-   others start on the note's second page. This code was not changed.
+1. **Turnover note on listed groups**: fixed the same day, see "The turnover note on listed groups".
 2. **Reports with neither a heading nor the approval sentence are kept whole** (Dunelm 126 pages, Domino's
    128). Persimmon's 41 governance pages are kept for the same kind of reason.
 3. **Large stylised headings can be misread** ("nancial review" for "Financial review"), so that page is only
@@ -150,6 +148,65 @@ Still open:
    Factory, 2 pages).
 5. **Cost.** Long listed reports still send 50 to 130 pages unless they are cut by a heading. If that is too
    dear for one call per filing, the next thing to try is sending the named reviews alone.
+
+## The turnover note on listed groups
+
+Tested 28 December 2026. Only the note finder (`_note_pages`) changed; which front pages are kept did not.
+
+### The five failures
+
+All five now get the right note. Pages are PDF page numbers; I checked them against the OCR text.
+
+| Company | Before | After | Why it failed |
+|---|---|---|---|
+| Howden Joinery | none | 166-167 | table overleaf; "one operating segment" not recognised |
+| Card Factory | none | 152-153 | table overleaf |
+| Dunelm | none | 145 | "1." read as "L."; "one reportable segment" not recognised |
+| Marks and Spencer | 184, the five-year record | 130-131 | table more than 24 lines below the heading |
+| Halfords | 188, the glossary | 147-148 | the search began at a statement page after the note; the glossary was not ruled out |
+
+What changed:
+
+- A numbered heading may take its table (or "one segment" answer) from the next page.
+- The whole rest of the page is searched under a heading, not 24 lines.
+- Glossary, alternative performance measures, five-year record and auditor's report pages are skipped.
+- A numbered or "segment" heading beats a bare "Revenue" or "Turnover", which also heads policies and table rows.
+- The search starts no later than the auditor's report.
+- A line starting in lower case is not a heading; "Revenue and operating costs" and "continued" without brackets are.
+
+### The other filings used before
+
+The 27 downloaded filings (development and unseen sets above; 05183743 had nothing to download) were re-run.
+Besides the five, four changed, each gaining pages of the same note: John Lewis (34-35 to 33-36), Fuller's
+(132-133 to 131-134), Domino's (156-157 to 154-157) and 08885072 (112-113 to 111-113). None lost its note.
+Lidl still has none, rightly.
+
+### Five filings not used while fixing
+
+The code was committed, then run once on these and not changed afterwards. I checked each chosen page
+against the page image.
+
+| Company | All pages | Before | After | What the pages hold |
+|---|---|---|---|---|
+| Bellway (01372603) | 204 | 153 | 152-153 | revenue and segment note, with the table |
+| Topps Tiles (03213782) | 226 | 166 | 166-167 | group revenue note, both pages |
+| Hollywood Bowl (10229630) | 161 | 134 | 134 | segmental reporting |
+| A.G. Barr (SC005653) | 210 | 3 and 158 | 158 | segment reporting; page 3 was a false hit |
+| Games Workshop Ltd (01467092), a short subsidiary filing | 26 | 18 | 18 | segment information |
+
+**5 of 5 right.** The old code did fairly well on these too (it found the right page each time, but sometimes
+only half the note, and once a wrong page as well), so this is mainly a check that nothing got worse. Five is a small sample.
+
+Seen on these but not changed, because it concerns the front pages: Topps Tiles is kept whole (141 pages,
+neither a strategic report heading nor its approval), and A.G. Barr's auditor's report was not found.
+
+Still open:
+
+- An **unnumbered** note whose table is on the next page is still missed.
+- At most four pages are sent, so a long segment note can lose its end.
+- Many large listed companies' latest accounts are a **ZIP** (the electronic ESEF format), not a PDF, on the
+  Companies House website (seen for Sainsbury's, WH Smith and DFS). `fetch.py` cannot download them, so they
+  were not tested.
 
 ## What this means for the next step
 
@@ -172,6 +229,7 @@ First set: 00178711, 00519500, 00543821, 00675216, 01107406, 01261512, 01402643,
 
 Long listed reports: development set 00233462, 00241882, 00502851, 01709784, 02128710, 04256886, 04457314,
 08885072, 09002747; unseen set 01818486, 03853545, 04551498, 04708277.
+Turnover note, unseen: 01372603, 01467092, 03213782, 10229630, SC005653.
 
 ## Used by the lookup: first real run (28 December 2026)
 
