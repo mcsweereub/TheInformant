@@ -125,8 +125,11 @@ left out of change reports, and are marked as doubtful in what the insights mode
 Where sources overlap, figure by figure: tagged filing, then verified OCR, then the annual
 report, then unverified OCR.
 
-The first lookup of a large company takes several minutes (ten filings of 100-200 pages);
-readings are cached, so later lookups don't repeat them.
+Where a statement shows both "underlying" and "statutory" (or segment and "Total") columns, the
+statutory or total one is read; if it can't be told apart, the figures stay unverified.
+
+The first lookup of a large company takes about a quarter of an hour (ten filings of 100-200
+pages; measured on Wates Group); readings are cached, so later lookups don't repeat them.
 
 ## How the website stage works
 

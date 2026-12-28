@@ -255,7 +255,7 @@ def backfill(filings: list[Filing], *, cache=None, progress: Callable[[str], Non
     {"turnover", "cash"} for banks and insurers. Returns (periods, notes)."""
     say = progress or (lambda _: None)
     # capped: each worker is a Tesseract process holding a full page
-    workers = workers or max(2, min(8, (os.cpu_count() or 4) - 1))
+    workers = workers or max(2, min(12, (os.cpu_count() or 4) - 1))
     notes: list[str] = []
     state: list[dict] = []  # one per filing actually read
 
