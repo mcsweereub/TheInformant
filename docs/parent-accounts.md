@@ -54,3 +54,16 @@ the page list with the PDF itself.
 Reading the parent's reasons for results. That needs each reason labelled as the group's, a
 segment's or (only where the text names it) the subsidiary's, and kept apart from
 `financials.drivers`.
+
+## Live check, 28 December 2026
+
+Run with `scripts/parent_accounts_try.py` against the real API. This settles the open points above.
+
+- The item's shape is as expected: `type` is `PARENT_ACC`, `description` is `legacy`, and the year end is only
+  in `description_values.description` ("... period ending 31/03/25").
+- 11312812: one parent filing (year to 31 March 2025, 43 scanned pages). 12 pages chosen: the group strategic
+  report (pages 4 to 8), the directors' report and the turnover note.
+- 02685939: three parent filings (2023 to 2025). The newest has 104 scanned pages; 27 were chosen: the front
+  part up to page 25 and the turnover note on pages 42 and 43.
+- Both PDFs hold the parent's strategic report and `narrative_pages` finds it. Whether it explains the group's
+  results well hasn't been read.
