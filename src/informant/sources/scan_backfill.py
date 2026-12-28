@@ -24,6 +24,7 @@ from .scan_ocr import (
     find_pages,
     rapid_available,
     rapid_words,
+    release_rapid,
     resize_width,
     tesseract_words,
     words_with_inverted_boxes,
@@ -379,11 +380,14 @@ def backfill(filings: list[Filing], *, cache=None, progress: Callable[[str], Non
         if any(f"{name}/cur" not in found for name in wanted):
             doubtful.add(i)
     if doubtful and rapid_available():
-        for i in sorted(doubtful):
-            say(f"Second reading of accounts to {state[i]['filing'].made_up}")
-            try:
-                read(state[i], ["rapid"])
-            except Exception as e:
-                notes.append(f"second reading of {state[i]['filing'].made_up} failed: {e}")
+        try:
+            for i in sorted(doubtful):
+                say(f"Second reading of accounts to {state[i]['filing'].made_up}")
+                try:
+                    read(state[i], ["rapid"])
+                except Exception as e:
+                    notes.append(f"second reading of {state[i]['filing'].made_up} failed: {e}")
+        finally:  # TheInformantGUI runs for days: don't hold the engine between lookups
+            release_rapid()
         periods, _ = assemble()
     return periods, notes

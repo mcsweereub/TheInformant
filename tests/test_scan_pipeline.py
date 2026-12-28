@@ -1,9 +1,14 @@
 """The scanned-accounts reader as part of a lookup: which filings it reads, how its figures
 merge with others, and what is allowed to act on an unverified figure. No OCR here."""
 
+import sys
+from contextlib import nullcontext
 from datetime import date, datetime
+from types import SimpleNamespace
 
+import pytest
 import respx
+from PIL import Image
 from test_registry_details import DOC, FakeRegistry, N, accounts_item
 
 from informant import pipeline
@@ -19,7 +24,7 @@ from informant.schema import (
     SicCode,
     Source,
 )
-from informant.sources import scan_backfill
+from informant.sources import scan_backfill, scan_ocr
 from informant.sources.companies_house import CompaniesHouseClient
 from informant.sources.companies_house.accounts import fetch_financials, merge_period
 from informant.sources.companies_house.risk import compute_risk
@@ -154,6 +159,37 @@ def test_backfill_survives_a_bad_filing_and_reuses_its_cache(monkeypatch, tmp_pa
     downloads.clear()
     backfill([filing(2024), filing(2023)], cache=cache)
     assert downloads == []
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+def test_backfill_releases_the_second_engine(monkeypatch, stopped):
+    class Engine:
+        boxes = None
+
+        def __call__(self, image):
+            return self
+
+    def read(pdf, pages, engine, sector):
+        if engine == "rapid":
+            scan_ocr.rapid_words(Image.new("L", (10, 10)))
+            if stopped:
+                raise KeyboardInterrupt  # not caught per filing: the engine must still go
+        return {"currency": "GBP", "readings": {}}  # nothing found, so a second reading is wanted
+
+    built = []
+    monkeypatch.setitem(sys.modules, "numpy", SimpleNamespace(array=lambda img: img))
+    monkeypatch.setitem(sys.modules, "rapidocr",
+                        SimpleNamespace(RapidOCR=lambda params: built.append(1) or Engine()))
+    monkeypatch.setattr(scan_ocr, "_rapid", None)
+    monkeypatch.setattr(scan_backfill, "rapid_available", lambda: True)
+    monkeypatch.setattr(scan_backfill, "ScanPdf", lambda data: None)
+    monkeypatch.setattr(scan_backfill, "find_pages", lambda pdf, workers, sector: {})
+    monkeypatch.setattr(scan_backfill, "read_filing", read)
+    filings = [Filing(date(y, 12, 31), None, "u", "m", lambda: b"") for y in (2024, 2023)]
+    with pytest.raises(KeyboardInterrupt) if stopped else nullcontext():
+        backfill(filings)
+    assert built == [1]  # one engine served the whole back-fill
+    assert scan_ocr._rapid is None
 
 
 # --- nothing acts on an unverified figure ----------------------------------------------------
