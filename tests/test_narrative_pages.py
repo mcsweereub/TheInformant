@@ -260,3 +260,66 @@ def test_reviewed_and_approved_ends_the_strategic_report():
     approved = "Our strategic report on pages 2 to 30has been reviewed and approved by the Board."
     texts = long_report({2: "Strategic report", 30: approved})
     assert numbers(narrative_pages(texts)[0]) == list(range(2, 31))
+
+
+def note_numbers(*after_audit: str) -> list[int]:
+    """Turnover note pages; the first page given here is page 4."""
+    return numbers(narrative_pages([STRATEGIC, AUDIT, STATEMENT, *after_audit])[0], "turnover_note")
+
+
+TABLE = "Depots abroad\nUnited Kingdom 12,345 11,002\nEurope 2,000 1,900"
+
+
+def test_a_table_pushed_to_the_next_page_by_its_introduction_is_found():
+    intro = "\n".join(["Earlier policies."] * 8 + ["3 Segmental reporting", "How we split the business."])
+    assert note_numbers(intro, TABLE, FILLER) == [4, 5]
+
+
+def test_a_table_far_below_its_heading_counts():
+    page = "\n".join(["2 Segmental information", *["How we split the business."] * 40, TABLE])
+    assert note_numbers(page) == [4]
+
+
+def test_an_unnumbered_policy_does_not_borrow_the_next_pages_table():
+    assert note_numbers("Revenue\nRevenue is recognised on delivery.", TABLE) == []
+
+
+def test_one_reportable_segment_answers_without_a_table_even_with_the_number_misread():
+    note = "L.Revenue\nThe Group has one reportable segment, which sells widgets."
+    assert note_numbers(note) == [4]
+    assert note_numbers(note.replace("reportable", "operating").replace("L.", "1.")) == [4]
+
+
+def test_glossary_and_five_year_record_are_not_the_note():
+    glossary = "SHAREHOLDER INFORMATION\nGLOSSARY OF ALTERNATIVE\nSegmental information\n" + TABLE
+    record = "GROUP FINANCIAL RECORD\n2025 2024\nRevenue\n" + TABLE
+    five = "Five-year summary\nSegmental analysis\n" + TABLE
+    assert note_numbers(glossary, record, five) == []
+    assert note_numbers("1. Operating segments\n" + TABLE, FILLER, glossary) == [4]
+
+
+def test_a_numbered_note_is_preferred_to_a_bare_revenue_line():
+    row = "Revenue\nWidgets 12,345 11,002\nSprockets 2,000 1,900"
+    assert note_numbers(row, FILLER, "2 Segmental information\n" + TABLE) == [6]
+
+
+def test_a_continuation_headed_only_by_its_revenue_row_is_kept():
+    row = "Revenue\nWidgets 12,345 11,002\nSprockets 2,000 1,900"
+    assert note_numbers("2 Segmental analysis\n" + TABLE, row) == [4, 5]
+    cont = "2 Segmental information continued\n" + TABLE
+    assert note_numbers("2 Segmental information\n" + TABLE, cont) == [4, 5]
+
+
+def test_a_sentence_starting_with_revenue_and_profit_is_not_a_heading():
+    prose = "revenue and profit from these depots are included within results\n" + TABLE
+    assert note_numbers(prose) == []
+
+
+def test_revenue_and_operating_costs_is_a_note_heading():
+    assert note_numbers("2.3 Revenue and operating costs\n" + TABLE) == [4]
+
+
+def test_the_note_is_found_when_the_first_readable_statement_comes_after_it():
+    note = "1. Operating segments\n" + TABLE
+    pages, _ = narrative_pages([STRATEGIC, AUDIT, FILLER, note, STATEMENT])
+    assert numbers(pages, "turnover_note") == [4]
