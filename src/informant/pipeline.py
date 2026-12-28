@@ -60,6 +60,7 @@ from .sources.companies_house.details import STAGE as REGISTRY_STAGE
 from .sources.companies_house.details import add_registry_details, add_risk_flags
 from .sources.news import DEFAULT_DAYS as DEFAULT_NEWS_DAYS
 from .sources.news import fetch_news, mentions, search_names
+from .sources.reasons import read_reasons
 from .sources.scan_backfill import Filing, backfill
 from .sources.web_search import PEOPLE_AND_SOCIAL_DOMAINS, WebSearch
 from .sources.website.discovery import Discovery
@@ -409,9 +410,14 @@ def research_company(
                                  llm_cache=LlmCache() if caching else None, progress=progress,
                                  search=search):
             add_risk_flags(profile, ch_data.raw)  # the new figures may change the flags
+        # After the figures, which the reasons are checked against.
+        research_reasons(profile, use_llm=llm,
+                         accounts_cache=AccountsCache() if caching else None,
+                         llm_cache=LlmCache() if caching else None, progress=progress)
     else:
         emit(progress, "accounts_scan", "skipped", "PDF accounts reading disabled")
         emit(progress, "accounts_pdf", "skipped", "PDF accounts reading disabled")
+        emit(progress, "accounts_reasons", "skipped", "PDF accounts reading disabled")
 
     match_customers_on_register(profile, progress=progress)
 
@@ -691,6 +697,49 @@ def research_pdf_accounts(profile: CompanyProfile, *, use_llm: bool = True, use_
     emit(progress, "accounts_pdf", "done", f"{added} year(s) of figures", method=doc.method,
          periods=added, url=doc.url)
     return bool(added or result.principal_activities or result.shareholders or result.findings)
+
+
+def research_reasons(profile: CompanyProfile, *, use_llm: bool = True, accounts_cache=None,
+                     llm_cache: LlmCache | None = None, progress: ProgressFn | None = None) -> None:
+    """For every PDF-only accounts filing, record why the company says its results changed
+    (one Claude call each, cached per document). INFORMANT_REASONS=off turns it off."""
+    fin = profile.financials
+    stage = "accounts_reasons"
+    if not fin._scanned:
+        emit(progress, stage, "skipped", "No PDF accounts to read")
+        return
+    if os.environ.get("INFORMANT_REASONS", "on").strip().lower() in _OFF:
+        emit(progress, stage, "skipped", "Reading reasons disabled")
+        return
+    if not use_llm:
+        emit(progress, stage, "skipped", "Reading reasons needs an LLM")
+        return
+    complete, backend = make_complete(cache=llm_cache)
+    if backend not in CLAUDE_BACKENDS:  # dozens of pages a filing is too much for a local model
+        fin.notes.append("why results changed wasn't read: it needs Claude (Claude Code or the API)")
+        emit(progress, stage, "skipped", "Reading reasons needs Claude")
+        return
+    emit(progress, stage, "started", f"Reading why results changed in {len(fin._scanned)} filing(s)")
+
+    def step(message: str) -> None:
+        emit(progress, stage, "progress", message)
+
+    try:
+        with CompaniesHouseClient(os.environ.get("COMPANIES_HOUSE_API_KEY", "")) as ch:
+            filings = [Filing(f.made_up, f.filed_on, f.url, f.meta_url,
+                              partial(ch.document_content, f.meta_url, "application/pdf",
+                                      max_bytes=MAX_SCAN_BYTES))
+                       for f in fin._scanned]
+            fin.drivers, fin.accounts_read, notes = read_reasons(
+                filings, profile.identity.name, complete, cache=accounts_cache, periods=fin.periods,
+                progress=step)
+    except InformantError as e:
+        fin.notes.append(f"why results changed could not be read: {e}")
+        emit(progress, stage, "failed", str(e))
+        return
+    fin.notes.extend(notes)
+    emit(progress, stage, "done", f"{len(fin.drivers)} reason(s) from {len(fin.accounts_read)} filing(s)",
+         reasons=len(fin.drivers), filings=len(fin.accounts_read))
 
 
 def research_wikipedia(profile: CompanyProfile, *, cache: PageCache | None = None,

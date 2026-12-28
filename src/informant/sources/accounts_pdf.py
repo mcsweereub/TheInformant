@@ -44,6 +44,7 @@ MAX_CANDIDATES = 3  # annual-report PDFs downloaded and checked per company
 MAX_HOPS = 6  # annual-report, investor and corporate pages followed to find the PDF
 QUICK_OCR_WIDTH = 1200  # pixels: enough to find headings
 FULL_OCR_WIDTH = 2000  # pixels: for the pages whose figures are read
+NATIVE_OCR_WIDTH = 100_000  # wider than any scan, so never shrunk: for text that will be quoted
 
 _PDF_LINK = re.compile(r"\.pdf(\?|#|$)", re.I)
 _REPORT_WORDS = re.compile(
@@ -199,10 +200,11 @@ def select_pages(texts: list[str], *, figure_pages: int = 6, other_pages: int = 
 #
 # Cutting out the strategic report exactly is fragile (numbered sections inside it, missing from
 # the contents list, odd section names), so take every page before the auditor's report, plus the
-# turnover or segment note. Only a long glossy report is cut finer. Not yet used by the lookup.
+# turnover or segment note. Only a long glossy report is cut finer. Used by sources/reasons.py.
 
 LONG_FRONT = 40  # pages: above this, cut down to the strategic report
 MAX_NOTE_PAGES = 4
+MAX_SECTION_PAGES = 10  # a chairman's statement or financial review kept from a long report
 
 _APOSTROPHE = r"\s*['’‘`´]?\s*"
 # "Independent auditor's report", also "... to the members of X Limited" and "Report of the
@@ -217,6 +219,13 @@ _STRATEGIC_HEADING = re.compile(
 _NEXT_SECTION_HEADING = re.compile(
     rf"((directors{_APOSTROPHE}report|report\s+of\s+the\s+directors)(\s+for\s+the\s+.*)?|"
     r"(corporate\s+)?governance(\s+report)?)", re.I)
+# Where a long report often puts its reasons, sometimes outside the strategic report's own pages.
+_REVIEW_HEADING = re.compile(
+    rf"(group\s+)?((executive\s+)?chair(man|woman|person)?{_APOSTROPHE}s?{_APOSTROPHE}(statement|review)|"
+    rf"chief\s+executive(\s+officer)?{_APOSTROPHE}s?{_APOSTROPHE}(statement|review|report)|"
+    rf"(financial|finance\s+director{_APOSTROPHE}s?)\s+review)(\s*\(continued\))?", re.I)
+# Glossy reports with no page headed "Strategic report" still say where it was signed off.
+_REPORT_APPROVED = re.compile(r"strategic\s+report\s+(was|has\s+been)\s+approved\b", re.I)
 _NOTE_HEADING = re.compile(
     r"((analysis\s+of\s+)?(group\s+)?(turnover|revenue)(\s+(and|&)\s+(segment(al)?\s+\w+|"
     r"(operating\s+)?(profit|loss)\b.*))?|"
@@ -279,9 +288,10 @@ def _strategic_report_span(texts: list[str], end: int) -> tuple[int, int] | None
                   and _heading_at(texts[i], _AUDIT_HEADING) is None
                   and _heading_at(texts[i], _STRATEGIC_HEADING) is not None), None)
     if start is None:
-        return None
+        signed_off = next((i for i in range(end) if _REPORT_APPROVED.search(texts[i])), None)
+        return None if signed_off is None else (0, signed_off + 1)
     for i in range(start, end):
-        if _APPROVAL.search(texts[i]) and _SIGNED.search(texts[i]):
+        if _REPORT_APPROVED.search(texts[i]) or (_APPROVAL.search(texts[i]) and _SIGNED.search(texts[i])):
             return start, i + 1
         # A new section starts at the top of a page. "Governance" lower down, or under a
         # "Strategic report" running header, is a subheading inside the report.
@@ -289,6 +299,29 @@ def _strategic_report_span(texts: list[str], end: int) -> tuple[int, int] | None
         if at is not None and at < 6 and _heading_at(texts[i], _STRATEGIC_HEADING) is None:
             return start, i
     return start, end
+
+
+def _heads(text: str, pattern: re.Pattern[str], within: int) -> bool:
+    at = _heading_at(text, pattern)
+    return at is not None and at < within
+
+
+def _review_pages(texts: list[str], end: int) -> list[int]:
+    """The chairman's and chief executive's statements and the financial review: each from its
+    heading until the next main section, at most MAX_SECTION_PAGES."""
+    found: set[int] = set()
+    for i in range(end):
+        if _is_contents(texts[i]) or _heading_at(texts[i], _AUDIT_HEADING) is not None \
+                or not _heads(texts[i], _REVIEW_HEADING, 8):
+            continue
+        running_header = _heads(texts[i], _STRATEGIC_HEADING, 6)
+        found.add(i)
+        for j in range(i + 1, min(end, i + MAX_SECTION_PAGES)):
+            if _heads(texts[j], _NEXT_SECTION_HEADING, 6) or \
+                    (not running_header and _heads(texts[j], _STRATEGIC_HEADING, 6)):
+                break
+            found.add(j)
+    return sorted(found)
 
 
 def _has_note_below(below: list[str]) -> bool:
@@ -331,15 +364,15 @@ def narrative_pages(texts: list[str]) -> tuple[list[PdfPage], list[str]]:
             end = len(texts)
             notes.append("no auditor's report or financial statement found: took the whole document")
 
-    start, stop = 0, end
+    wanted: list[int] = list(range(end))
     if end > LONG_FRONT:
         span = _strategic_report_span(texts, end)
         if span is None:
             notes.append(f"long front part ({end} pages) with no page headed 'Strategic report': kept it all")
         else:
-            start, stop = span
+            wanted = sorted(set(range(*span)) | set(_review_pages(texts, end)))
 
-    chosen = {i: PdfPage(i + 1, texts[i], ["narrative"]) for i in range(start, stop)}
+    chosen = {i: PdfPage(i + 1, texts[i], ["narrative"]) for i in wanted}
     # Notes follow the statements. Some listed companies put the auditor's report after both.
     statements = _statement_page(texts)
     if statements is None:
@@ -531,6 +564,40 @@ def ocr_document(data: bytes, *, cache=None, cache_key: str = "", workers: int |
     for p in chosen:
         p.text = sharp.get(str(p.number)) or p.text
     return quick, chosen
+
+
+def narrative_document(data: bytes, *, cache=None, cache_key: str = "", workers: int | None = None,
+                       progress=None) -> tuple[list[PdfPage], list[str], str]:
+    """The narrative pages of one filed PDF with their text page by page: (pages, notes,
+    "text" or "ocr"). A scan gets a quick pass to choose pages, then each is read at the
+    scan's full resolution, because quotes are checked against this text."""
+    texts = pdf_page_texts(data)
+    if has_text_layer(texts):
+        pages, notes = narrative_pages(texts)
+        return pages, notes, "text"
+    if tesseract_path() is None:
+        return [], ["the filed accounts are a scanned image and Tesseract (OCR) isn't installed"], "ocr"
+    import pytesseract
+
+    pytesseract.pytesseract.tesseract_cmd = tesseract_path()
+    images = _page_images(data)
+    workers = workers or max(2, min(12, (os.cpu_count() or 4) - 1))
+    quick = (cache.get(cache_key + "#quick") or {}).get("pages") if cache is not None else None
+    if quick is None or len(quick) != len(images):
+        if progress:
+            progress(f"Reading {len(images)} scanned pages (quick pass)")
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            quick = list(pool.map(lambda im: _ocr(im, QUICK_OCR_WIDTH), images))
+        if cache is not None:
+            cache.put(cache_key + "#quick", {"pages": quick})
+    pages, notes = narrative_pages(quick)
+    if progress:
+        progress(f"Reading {len(pages)} narrative pages at full detail")
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        sharp = list(pool.map(lambda p: _ocr(images[p.number - 1], NATIVE_OCR_WIDTH), pages))
+    for page, text in zip(pages, sharp, strict=True):
+        page.text = text or page.text
+    return pages, notes, "ocr"
 
 
 # --- putting it together ----------------------------------------------------------------------

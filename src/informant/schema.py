@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
 from .sectors import NOT_APPLICABLE, Sector, sector_of
 
-SCHEMA_VERSION = "0.21.0"
+SCHEMA_VERSION = "0.22.0"
 
 SourceName = Literal[
     "companies_house",
@@ -226,6 +226,41 @@ class ScannedFiling(NamedTuple):
     meta_url: str  # document metadata URL: downloads it, and keys the cache
 
 
+class Citation(BaseModel):
+    source: str  # the accounts document's page on Companies House
+    quote: str  # verbatim from the document
+    page: int | None = None  # page of that PDF, set by code from where the quote matched
+    verified: bool = False  # set by code, never by the model
+    checked_against: Literal["source_text"] | None = None
+
+
+class Driver(BaseModel):
+    """Why a figure changed, as the company explains it, with a checked quote."""
+
+    period_end: date  # the year explained
+    metrics: list[str] = Field(default_factory=list)  # FinancialPeriod fields; empty: not one of them
+    measure: str  # the company's own name for what it explains
+    direction: Literal["up", "down", "mixed", "context"]
+    from_value: str | None = None  # as printed
+    to_value: str | None = None  # as printed
+    explanation: str
+    cause: Literal["company", "outside", "mixed", "perimeter", "calendar"]
+    citations: list[Citation] = Field(default_factory=list)
+    confidence: Literal["stated", "inferred"] = "stated"
+    verified: bool = False
+
+
+class AccountsRead(BaseModel):
+    """A filing that was read for reasons. A year here with no Driver is one the accounts
+    give no reason for (or, if `dropped`, none that could be checked)."""
+
+    period_end: date
+    url: str
+    method: Literal["text", "ocr"]
+    pages: int  # narrative pages read
+    dropped: int = 0  # reasons that failed a check
+
+
 class Financials(Sourced):
     """Figures from filed accounts, newest period first."""
 
@@ -236,6 +271,8 @@ class Financials(Sourced):
     ultimate_controlling_party: str | None = None  # as stated in the accounts
     document_url: str | None = None  # the document the PDF figures came from
     notes: list[str] = Field(default_factory=list)  # e.g. accounts filed as PDF only
+    drivers: list[Driver] = Field(default_factory=list)  # newest year first
+    accounts_read: list[AccountsRead] = Field(default_factory=list)  # filings read for reasons
     # (statement, document URL) about political donations, found while reading the
     # accounts; the pipeline moves it to political_donations. Not part of the output.
     _political_statement: tuple[str, str | None] | None = PrivateAttr(default=None)
