@@ -27,9 +27,9 @@ from .scan_ocr import (
     tesseract_words,
     words_with_inverted_boxes,
 )
-from .scan_table import STATEMENT_OF, figures_from, parse_number, parse_table, pick
+from .scan_table import STATEMENT_OF, Row, Table, figures_from, parse_number, parse_table, pick
 
-VERSION = 2  # bump when the reading rules change, so cached readings are redone
+VERSION = 3  # bump when the reading rules change, so cached readings are redone
 # The headline figures to look for on each statement, by kind of company.
 WANTED = {
     None: {"pl": ("turnover", "profit_before_tax"), "bs": ("net_assets", "cash"), "cf": ()},
@@ -86,6 +86,37 @@ def _table(pdf: ScanPdf, number: int, engine: str, wanted: tuple[str, ...]):
     return table, words
 
 
+def _join(first: Table, second: Table) -> Table:
+    """One table from two pages of the same account: the second page's rows go underneath,
+    in the first page's columns."""
+    index = {name: i for i, (_, name) in reversed(list(enumerate(first.columns)))}
+    below = max((r.y for r in first.rows), default=0.0) + 1
+    rows = [Row(r.label, {index[second.columns[c][1]]: v for c, v in r.values.items()
+                          if second.columns[c][1] in index}, below + r.y) for r in second.rows]
+    return Table(first.columns, first.unit or second.unit, first.rows + rows, first.header_y,
+                 first.unsure or second.unsure)
+
+
+def _other_half(pdf: ScanPdf, number: int, engine: str, table: Table, words: list[Word]):
+    """An insurer's statutory profit and loss account is a technical account (premiums) and a
+    non-technical account (profit before tax), often on two pages. Returns the joined table and
+    both pages' words; the arguments unchanged if this page isn't one half of such a pair."""
+    text = " ".join(w.text for w in words).lower()
+    if "non-technical" in text:
+        step, needed = -1, ("insurance_revenue", "gross_written_premiums")
+    elif "technical account" in text:
+        step, needed = 1, ("profit_before_tax",)
+    else:
+        return table, words
+    if any(pick(table, f) for f in needed) or not 0 <= number + step < len(pdf):
+        return table, words
+    other, more = _table(pdf, number + step, engine, needed)
+    if other is None or not any(pick(other, f) for f in needed):
+        return table, words
+    first, second = (table, other) if step == 1 else (other, table)
+    return _join(first, second), words + more
+
+
 def read_filing(pdf: ScanPdf, pages: dict[str, list[int]], engine: str,
                 sector: Sector | None = None) -> dict:
     """{"currency": "GBP", "readings": {"turnover/cur": {...}, ...}}"""
@@ -96,6 +127,8 @@ def read_filing(pdf: ScanPdf, pages: dict[str, list[int]], engine: str,
             table, words = _table(pdf, number, engine, wanted)
             if table is None:
                 continue
+            if statement == "pl" and sector == "insurer":
+                table, words = _other_half(pdf, number, engine, table, words)
             good = not wanted or any(pick(table, f) for f in wanted)
             if statement not in tables or good:
                 tables[statement], page_of[statement] = table, number + 1

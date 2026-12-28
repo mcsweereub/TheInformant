@@ -19,7 +19,8 @@ from pathlib import Path
 from informant.sources.scan_backfill import Filing, backfill
 
 # From the SIC codes on each Companies House record (sector_of in informant.sectors).
-SECTORS = {"09446231": "bank", "00068835": "bank", "01179980": "insurer", "00006369": "insurer"}
+SECTORS = {"09446231": "bank", "00068835": "bank", "01179980": "insurer", "00006369": "insurer",
+           "00078768": "insurer"}
 
 
 class FileCache:
@@ -47,7 +48,7 @@ def main(data: str, cache_dir: str, out: str, *numbers: str) -> None:
                    for path in sorted((Path(data) / number).glob("*.pdf"), reverse=True)]
         start = time.time()
         periods, notes = backfill(filings, cache=FileCache(Path(cache_dir)), sector=SECTORS[number],
-                                  progress=lambda m: print(number, m, flush=True))
+                                  progress=lambda m, number=number: print(number, m, flush=True))
         results[number] = {"periods": periods, "notes": notes, "seconds": round(time.time() - start)}
         target.write_text(json.dumps(results, indent=1), "utf-8")
         print(number, "done in", results[number]["seconds"], "s", flush=True)

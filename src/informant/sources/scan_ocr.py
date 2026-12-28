@@ -176,7 +176,8 @@ _NUMBER = re.compile(r"\(?\d{1,3}(?:[,.]\d{3})+\)?|\(?\d{3,}\)?")
 TOPICS = {
     "pl": re.compile(r"(income statement|profit and loss|statement of (\w+ )?(comprehensive income|profit or loss"
                      r"|income))", re.I),
-    "bs": re.compile(r"(balance sheet|statement of financial position)", re.I),
+    # "posi": a large heading can lose its last letters to OCR (measured: Monzo 2024).
+    "bs": re.compile(r"(balance sheet|statement of financial posi)", re.I),
     "cf": re.compile(r"(cash ?flow statement|statement of cash ?flows)", re.I),
 }
 MUST = {
@@ -203,6 +204,7 @@ def restatement_note(heading_line: str, text: str) -> bool:
 def heading(text: str, pattern: re.Pattern[str]) -> str | None:
     top = [line.strip(" .,:;'‘’\"*|") for line in text.splitlines() if line.strip()][:8]
     for line in top + [f"{a} {b}" for a, b in zip(top, top[1:], strict=False)]:  # wrapped headings
+        line = re.sub(r"(?<=[A-Za-z])[.,](?=[A-Za-z])", " ", line)  # a speck: "Statement of.Profit"
         line = re.sub(r"\s*(for the (financial )?(year|period|\d+ weeks|52|53).*|as at .*|at \d.*)$", "",
                       line, flags=re.I)
         m = pattern.search(line)
