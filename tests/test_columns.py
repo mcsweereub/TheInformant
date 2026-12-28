@@ -9,7 +9,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from informant.llm.reasons import find_quote
 from informant.sources.accounts_pdf import tesseract_path
-from informant.sources.columns import find_columns, is_prose, read_in_columns
+from informant.sources.columns import find_columns, is_blank, is_prose, read_in_columns
 
 HEAD, LEFT, RIGHT, FOOT = 10, 30, 50, 70
 NAMES = {HEAD: "heading", LEFT: "left", RIGHT: "right", FOOT: "footer"}
@@ -74,6 +74,23 @@ def test_a_table_with_a_wide_gap_is_read_whole():
     seen = []
     read_in_columns(image, _fake_ocr(seen, figures))
     assert seen[-1] == ("left", "right")
+
+
+def test_a_page_of_text_beside_a_photo_is_still_cut():
+    prose = "the year was a hard one for our families"
+    for texts in ({("left",): prose, ("right",): ""}, {("left",): "", ("right",): prose}):
+        image, draw = _page()
+        _lines(draw, 120, 760, 300, 1900, LEFT)
+        _lines(draw, 840, 1480, 322, 1900, RIGHT)
+        seen = []
+        text = read_in_columns(image, _fake_ocr(seen, texts))
+        assert text.splitlines() == [prose] * 6
+        assert ("left", "right") not in seen
+
+
+def test_a_few_figures_are_not_a_photo():
+    assert is_blank("") and is_blank("TLG Make Lunch\n~ : i A")
+    assert not is_blank("12,345\n11,002\n988")
 
 
 def test_prose_is_told_from_table_columns():

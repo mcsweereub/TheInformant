@@ -3,7 +3,8 @@
 Tesseract sometimes reads straight across two columns, which breaks sentences apart, and a quote
 from the page then fails the check in llm/reasons.py. So a page with a clear vertical gutter is
 cut up and read in order: anything full-width above, the left column, the right column, then
-anything below. A table has gutters too, so the cut is only kept when both sides read as prose.
+anything below. A table has gutters too, so the cut is only kept when both sides read as prose,
+or one does and the other is a picture.
 """
 
 from __future__ import annotations
@@ -85,6 +86,13 @@ def is_prose(text: str) -> bool:
     return len(words) >= 4 and median(words) >= 4 and numbers < 0.2 * len(tokens)
 
 
+def is_blank(text: str) -> bool:
+    """A photo, or white space: at most a caption and specks. Any run of figures is not blank."""
+    tokens = text.split()
+    return (sum(1 for t in tokens if re.search(r"[^\W\d_]{3}", t)) < 12
+            and sum(1 for t in tokens if re.search(r"\d", t)) < 3)
+
+
 def read_in_columns(image, ocr: Callable[[object], str], depth: int = 0) -> str:
     """The text of a page image in reading order. `ocr` reads one image."""
     if image is None:
@@ -99,9 +107,10 @@ def read_in_columns(image, ocr: Callable[[object], str], depth: int = 0) -> str:
 
         above, left, right, below = found
         first = read(left)
-        if is_prose(first):
+        if is_prose(first) or is_blank(first):
             second = read(right)
-            if is_prose(second):
+            # One side may be a full-page photo beside a page of text.
+            if (is_prose(first) or is_prose(second)) and all(is_prose(t) or is_blank(t) for t in (first, second)):
                 parts = [read(above) if above else "", first, second, read(below) if below else ""]
                 return "\n\n".join(p.strip() for p in parts if p.strip())
     return ocr(image)

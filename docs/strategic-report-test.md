@@ -255,14 +255,13 @@ Still open:
 ## Two-column pages (28 December 2026)
 
 `sources/columns.py` now looks for a vertical gutter on each scanned narrative page, reads each column
-on its own, and keeps the cut only if both sides read as running text (so tables are read whole).
+on its own, and keeps the cut only if both sides read as running text, or one does and the other is a
+picture (so tables are read whole).
 
-**Not yet checked on a real scan**, including page 5 of the charity's 2024 accounts: the run that made the
-change could not download the filing. Invented pages (tilted, speckled, narrow gutter) keep their
-sentences together, but plain whole-page reading managed those too, so they do not reproduce the fault.
+**Checked on the real page** (page 5 of company 03690871's accounts to 2024-12-31): a spread with two
+columns of text on the left and a full-page photo on the right. The first version rejected the cut because
+a photo isn't running text, and read across the columns. A side with almost no words may now sit beside
+running text, and the chair's sentences run unbroken. Its large heading is still split in two.
+Only this one real page was checked. To check another:
 
-To check: download the accounts to 2024-12-31 of company 03690871 from Companies House, then
-
-    uv run python -I scripts/page_text.py 2024-12-31.pdf 5
-
-The chair's sentences should run unbroken and the last line should say `gutter found: True`.
+    uv run python -I scripts/page_text.py ACCOUNTS.pdf PAGE
