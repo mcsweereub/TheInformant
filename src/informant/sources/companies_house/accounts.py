@@ -179,7 +179,9 @@ def is_parent_accounts(item: dict) -> bool:
 def is_accounts_filing(item: dict) -> bool:
     """Whether the filing is the company's own accounts."""
     # The accounts category also holds AA01 (change of year end) and similar forms.
-    if is_parent_accounts(item):
+    # A plc files interim or initial accounts to show it can pay a dividend. They cover part of
+    # a year, so their figures aren't a year's, and must not date the next filing's prior year.
+    if is_parent_accounts(item) or re.search(r"type-(interim|initial)\b", item.get("description") or ""):
         return False
     return (item.get("description") or "").startswith(("accounts-with", "accounts-amended")) and bool(
         (item.get("links") or {}).get("document_metadata"))

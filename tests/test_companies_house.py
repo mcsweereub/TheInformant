@@ -212,3 +212,12 @@ def test_other_server_errors_are_not_retried(sleeps):
         ch.document_formats(META)
     assert route.call_count == 1
     assert sleeps == []
+
+
+@pytest.mark.parametrize("kind, taken", [("group", True), ("small", True), ("interim", False), ("initial", False)])
+def test_part_year_accounts_are_not_read_as_a_year(kind, taken):
+    from informant.sources.companies_house.accounts import is_accounts_filing
+
+    item = {"type": "AA", "description": f"accounts-with-accounts-type-{kind}",
+            "links": {"document_metadata": "https://example.invalid/doc"}}
+    assert is_accounts_filing(item) is taken
