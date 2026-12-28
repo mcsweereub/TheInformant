@@ -1,0 +1,165 @@
+"""Which pages hold the company's own explanation of its results. All page texts are invented."""
+
+from informant.sources.accounts_pdf import narrative_pages
+
+COVER = "Example Widgets Limited\nAnnual report and financial statements\n52 weeks to 1 April 2025"
+CONTENTS = ("Contents\nStrategic report 2\nDirectors' report 6\nIndependent auditor's report 8\n"
+            "Profit and loss account 10\nBalance sheet 11")
+STRATEGIC = "Strategic report\nTurnover rose because we opened two depots."
+DIRECTORS = "Directors' report\nThe directors present their report on the strategic report's matters."
+AUDIT = ("Independent auditor's report to the members of Example Widgets Limited\nOpinion\n"
+         "We have audited the financial statements.\n"
+         "In our opinion the strategic report is consistent with them.\nStrategic report\n")
+STATEMENT = "Profit and loss account\n" + "\n".join(f"Line {i} 1,{i:03d} 2,{i:03d}" for i in range(12))
+NOTE = "3 Turnover\nAn analysis by market:\nUnited Kingdom 12,345 11,002\nEurope 2,000 1,900"
+FILLER = "We made more widgets this year."
+
+
+def numbers(pages, topic="narrative"):
+    return [p.number for p in pages if topic in p.topics]
+
+
+def test_everything_before_the_auditors_report_plus_the_turnover_note():
+    pages, notes = narrative_pages([COVER, CONTENTS, STRATEGIC, DIRECTORS, AUDIT, STATEMENT, NOTE])
+    assert numbers(pages) == [1, 2, 3, 4]
+    assert numbers(pages, "turnover_note") == [7]
+    assert notes == []
+
+
+def test_numbered_sections_inside_the_strategic_report_do_not_end_it():
+    sections = ["6 Strategic report\n6.1 Our year", "7 Our markets\nSales fell abroad.",
+                "8. Risks\nSteel prices."]
+    pages, _ = narrative_pages([COVER, *sections, AUDIT, STATEMENT])
+    assert numbers(pages) == [1, 2, 3, 4]
+
+
+def test_mentions_of_the_auditors_report_are_not_its_heading():
+    mention = ("Strategic report\nThe work of the auditor is described in the\n"
+               "independent auditor's report on page 8.\nIndependent auditor's report on page 8.\n"
+               "We have audited our suppliers.")
+    pages, notes = narrative_pages([COVER, mention, DIRECTORS, AUDIT, STATEMENT])
+    assert numbers(pages) == [1, 2, 3]
+    assert notes == []
+
+
+def test_a_list_of_sections_is_not_the_auditors_report():
+    index = "Annual report\nStrategic report\nIndependent auditor's report\nAccounts"
+    pages, _ = narrative_pages([COVER, index, STRATEGIC, AUDIT, STATEMENT])
+    assert numbers(pages) == [1, 2, 3]
+
+
+def test_no_auditors_report_falls_back_to_the_first_statement():
+    pages, notes = narrative_pages([COVER, CONTENTS, STRATEGIC, DIRECTORS, STATEMENT, NOTE])
+    assert numbers(pages) == [1, 2, 3, 4]
+    assert numbers(pages, "turnover_note") == [6]
+    assert "no auditor's report" in notes[0]
+
+
+def test_no_landmark_at_all_keeps_the_document():
+    pages, notes = narrative_pages([COVER, STRATEGIC])
+    assert numbers(pages) == [1, 2]
+    assert "whole document" in notes[0]
+
+
+def test_long_front_part_is_cut_to_the_strategic_report():
+    signed = "Outlook is good.\nThis report was approved by the board on 1 June and signed on its behalf by"
+    texts = [COVER, CONTENTS, *[FILLER] * 3, STRATEGIC, *[FILLER] * 10, signed, DIRECTORS,
+             *[FILLER] * 30, AUDIT, STATEMENT]
+    pages, notes = narrative_pages(texts)
+    assert numbers(pages) == list(range(6, 18))
+    assert notes == []
+
+
+def test_long_front_part_ends_at_the_next_section_without_an_approval_block():
+    texts = [COVER, STRATEGIC, *[FILLER] * 10, DIRECTORS, *[FILLER] * 40, AUDIT]
+    pages, _ = narrative_pages(texts)
+    assert numbers(pages) == list(range(2, 13))
+
+
+def test_long_front_part_without_a_strategic_report_heading_is_kept():
+    pages, notes = narrative_pages([*[FILLER] * 45, AUDIT])
+    assert len(pages) == 45
+    assert "kept it all" in notes[0]
+
+
+def test_accounting_policy_headed_turnover_is_not_the_note():
+    policy = "Turnover\nTurnover is recognised when goods are delivered.\nStocks are held at cost."
+    refused = "4 Turnover\nThe directors consider that an analysis would be seriously prejudicial."
+    pages, _ = narrative_pages([STRATEGIC, AUDIT, STATEMENT, policy, refused])
+    assert numbers(pages, "turnover_note") == [5]
+
+
+def test_note_heading_near_the_foot_takes_the_next_page():
+    foot = "\n".join(["Some policy text."] * 8) + "\n5 Segmental analysis\nUK 1,000 900\nEurope 2,000 1,800"
+    pages, _ = narrative_pages([STRATEGIC, AUDIT, STATEMENT, foot, "Asia 3,000 2,700"])
+    assert numbers(pages, "turnover_note") == [4, 5]
+
+
+def test_auditors_report_naming_every_statement_is_still_found():
+    opinion = ("Independent auditor's report to the\nmembers of Example Widgets Limited\nOpinion\n"
+               "We have audited the balance sheet, profit and loss account, statement of cash flows,\n"
+               "statement of comprehensive income and notes, and read the strategic report.")
+    pages, notes = narrative_pages([STRATEGIC, DIRECTORS, opinion, STATEMENT])
+    assert numbers(pages) == [1, 2]
+    assert notes == []
+
+
+def test_governance_subheading_inside_a_long_strategic_report_does_not_end_it():
+    climate = "Example Widgets\nStrategic report (continued)\nGovernance\nThe board reviews climate risk."
+    lower = "\n".join(["We plan ahead."] * 8) + "\nGovernance\nA committee meets."
+    texts = [COVER, STRATEGIC, climate, lower, FILLER, DIRECTORS, *[FILLER] * 40, AUDIT]
+    pages, _ = narrative_pages(texts)
+    assert numbers(pages) == [2, 3, 4, 5]
+
+
+def test_turnover_note_without_a_table_counts_but_the_statement_line_does_not():
+    statement = STATEMENT.replace("Line 0", "Turnover\nLine 0")
+    one_market = "4. Analysis of turnover\nAll turnover arose within the United Kingdom."
+    pages, _ = narrative_pages([STRATEGIC, AUDIT, statement, one_market])
+    assert numbers(pages, "turnover_note") == [4]
+
+
+def test_other_wordings_of_the_approval_block_and_directors_report_end_a_long_strategic_report():
+    signed = "Outlook is good.\nAPPROVED BY AND SIGNED ON BEHALF OF THE BOARD OF DIRECTORS"
+    texts = [COVER, STRATEGIC, FILLER, signed, *[FILLER] * 40, AUDIT]
+    assert numbers(narrative_pages(texts)[0]) == [2, 3, 4]
+    report = "Report of the directors\nThe directors present their report."
+    texts = [COVER, STRATEGIC, FILLER, report, *[FILLER] * 40, AUDIT]
+    assert numbers(narrative_pages(texts)[0]) == [2, 3]
+
+
+def test_a_note_number_misread_with_a_comma_is_still_found():
+    note = "4, Revenue\nThe company operates within one business segment, in the United Kingdom."
+    pages, _ = narrative_pages([STRATEGIC, AUDIT, STATEMENT, note])
+    assert numbers(pages, "turnover_note") == [4]
+
+
+def test_auditors_report_after_the_notes():
+    note = "2.1 Segmental reporting\nUnited Kingdom 12,345 11,002\nEurope 2,000 1,900"
+    pages, _ = narrative_pages([STRATEGIC, DIRECTORS, STATEMENT, note, AUDIT])
+    assert numbers(pages, "turnover_note") == [4]
+
+
+def test_an_untitled_list_of_sections_is_not_the_start_of_a_long_strategic_report():
+    listing = "About us\n53 Strategic report\n60 Independent auditor's report\n75 Accounts"
+    texts = [COVER, listing, *[FILLER] * 45, STRATEGIC, FILLER, AUDIT]
+    assert numbers(narrative_pages(texts)[0]) == [48, 49]
+
+
+def test_section_numbers_under_a_policy_heading_are_not_amounts():
+    policy = "2.5 Revenue\nRevenue is recognised on delivery.\n2.6 Cost of sales\nCosts follow.\n2.7 Taxation"
+    pages, _ = narrative_pages([STRATEGIC, AUDIT, STATEMENT, policy])
+    assert numbers(pages, "turnover_note") == []
+
+
+def test_specks_after_a_note_heading_are_ignored():
+    pages, _ = narrative_pages([STRATEGIC, AUDIT, STATEMENT, NOTE.replace("3 Turnover", "1, Revenue _ .")])
+    assert numbers(pages, "turnover_note") == [4]
+
+
+def test_a_table_under_a_second_heading_on_the_page_counts():
+    page = "\n".join(["2.2 Revenue", *["The policy is described here."] * 30,
+                      "2.2.1 Disaggregation of revenue from contracts with customers",
+                      "Grocery 7,967 7,443", "Home 1,977 1,978"])
+    pages, _ = narrative_pages([STRATEGIC, AUDIT, STATEMENT, page, FILLER])
+    assert 4 in numbers(pages, "turnover_note")
