@@ -192,3 +192,13 @@ def test_changes_distrust_pdf_figures_saved_before_they_were_marked():
 def test_insights_brief_marks_unverified_figures():
     brief = build_brief(profile(period(2024, ["net_assets"], net_assets=5, turnover=9)))
     assert "net_assets GBP 5 (unverified)" in brief and "turnover GBP 9," in brief
+
+
+def test_terminal_table_marks_unverified_figures():
+    from informant.cli.common import out
+    from informant.cli.render import _print_registry
+
+    with out.capture() as captured:
+        _print_registry(profile(period(2024, ["net_assets"], net_assets=5_000, turnover=9_000)))
+    text = captured.get()
+    assert "£5k?" in text and "£9k?" not in text and "not verified" in text

@@ -304,6 +304,13 @@ def backfill(filings: list[Filing], *, cache=None, progress: Callable[[str], Non
         state.append(s)
 
     periods, doubtful = assemble()
+    # The second engine also gets a go at filings where a headline figure wasn't found at all.
+    for i, s in enumerate(state):
+        found = {key for result in s["engines"].values()
+                 for key, reading in result["readings"].items() if reading["value"] is not None}
+        if any(f"{name}/cur" not in found for names in WANTED.values() for name in names
+               if name not in skip):
+            doubtful.add(i)
     if doubtful and rapid_available():
         for i in sorted(doubtful):
             say(f"Second reading of accounts to {state[i]['filing'].made_up}")
