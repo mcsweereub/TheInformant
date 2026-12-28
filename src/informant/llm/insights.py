@@ -147,7 +147,15 @@ def build_brief(p: CompanyProfile) -> str:
     if p.capital.events:
         out.append(_line("Share capital events", [f"{e.event_date or e.filed_on} {e.kind}" for e in p.capital.events]))
     out.append("== Ownership and group")
-    out.append(_line("Parent chain (top last)", [f"{x.name} ({x.country_registered or 'UK'})" for x in p.ownership.parents]))
+    out.append(_line("Parent chain (direct owner first)", [
+        f"{x.name} ({x.country_registered or ('country not stated' if x.uk_trail_ends else 'UK')})"
+        + (" - the UK register trail ends here; who owns it is not known from the register"
+           if x.uk_trail_ends else "")
+        for x in p.ownership.parents]))
+    for label, g in (("Smallest group accounts drawn up by", fin.smallest_group_parent),
+                     ("Largest group accounts drawn up by", fin.largest_group_parent)):
+        if g:
+            out.append(_line(label, g.name + (f" ({g.registered_office})" if g.registered_office else "")))
     corporate = [s.name for s in p.people.significant_control if not s.ceased_on and "corporate" in (s.kind or "")]
     individuals = sum(1 for s in p.people.significant_control if not s.ceased_on and "individual" in (s.kind or ""))
     out += [_line("Corporate owners", corporate),

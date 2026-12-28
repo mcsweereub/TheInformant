@@ -87,13 +87,21 @@ def _print_registry(profile: CompanyProfile) -> None:
                          ("Ultimate controlling party", fin.ultimate_controlling_party)):
         if value:
             out.print(f"{label}: {value}", highlight=False)
+    for label, parent in (("Smallest group accounts", fin.smallest_group_parent),
+                          ("Largest group accounts", fin.largest_group_parent)):
+        if parent:
+            detail = "".join([f", {parent.registered_office}" if parent.registered_office else "",
+                              f" (copies from {parent.copies_from})" if parent.copies_from else ""])
+            out.print(f"{label}: {parent.name}{detail}", highlight=False, markup=False)
     _print_reasons(profile)
     for note in fin.notes:
         out.print(f"  [dim]accounts: {escape(note)}[/dim]", highlight=False)
 
     if own.parents:
-        chain = " -> ".join(p.name + (" (top of chain)" if p.is_ultimate else "")
-                           for p in own.parents)
+        chain = " -> ".join(
+            p.name + (" (not on the UK register: the UK trail ends here)" if p.uk_trail_ends
+                      else " (top of chain)" if p.is_ultimate else "")
+            for p in own.parents)
         out.print(f"Owned by: {chain}")
     if profile.charges.total:
         out.print(f"Charges: {profile.charges.outstanding} outstanding of {profile.charges.total}")

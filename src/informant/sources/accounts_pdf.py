@@ -12,7 +12,8 @@ scanned images, so there are no tagged figures to read. Two ways to get the text
      read at higher resolution.
 
 Either way, only the pages that matter are kept (statements, employees, principal
-activities, auditor, ultimate controlling party, substantial shareholdings), ready
+activities, auditor, ultimate controlling party, group accounts parents, substantial
+shareholdings), ready
 for the LLM step in llm/accounts.py.
 """
 
@@ -122,6 +123,14 @@ TOPICS: dict[str, tuple[re.Pattern[str], bool]] = {
     "shareholders": (re.compile(r"(substantial|significant|major) (share)?holdings?|"
                                 r"interests in (voting rights|shares)|major shareholders", re.I), False),
     "parent": (re.compile(r"ultimate (parent|controlling party|holding company)", re.I), False),
+    # The note naming the parent(s) whose group accounts include the company. It is running
+    # text near the back, usually with no heading of its own.
+    "group_parent": (re.compile(
+        r"\b(smallest|largest)\b[^.]{0,60}?\b(group|undertakings?)\b|"
+        r"\b(group|consolidated)\s+(financial\s+statements|accounts)\b[^.]{0,120}?"
+        r"\b(drawn\s+up|obtained|available|include[sd]?)\b|"
+        r"\b(included|consolidated)\s+(with)?in\s+the\s+(group|consolidated)\s+"
+        r"(financial\s+statements|accounts)\b", re.I), False),
     "auditor": (re.compile(r"independent auditors?['’]? report", re.I), False),
     # Where a report says what is particular to the company, in its own terms.
     "strategy": (re.compile(r"(our strategy|business model|strategic report|review of the business|"
@@ -133,6 +142,8 @@ TOPICS: dict[str, tuple[re.Pattern[str], bool]] = {
 FIGURE_TOPICS = ("income_statement", "balance_sheet", "cash_flow", "highlights")
 # Topics often mentioned in passing ("engagement with major shareholders"): need a heading.
 TITLE_TOPICS = ("shareholders", "parent", "strategy", "risks", "outlook")
+GROUP_PARENT_PAGES = 2  # the note can run overleaf, and other pages mention group accounts
+_SMALLEST_LARGEST = re.compile(r"\b(smallest|largest)\b", re.I)
 _NUMBER = re.compile(r"\(?\d{1,3}(?:[,\s]\d{3})+(?:\.\d+)?\)?|\(?\d+\.\d+\)?|\(?\d{3,}\)?")
 
 
@@ -161,16 +172,33 @@ def _title_hit(text: str, pattern: re.Pattern[str]) -> bool:
 
 def _looks_like_contents(text: str) -> bool:
     """A contents page names every statement next to a page number."""
-    hits = sum(1 for pattern, _ in TOPICS.values() if pattern.search(text))
+    # group_parent is left out: it is a sentence in a note, never a line of a contents list.
+    hits = sum(1 for topic, (pattern, _) in TOPICS.items()
+               if topic != "group_parent" and pattern.search(text))
     return hits >= 4 and _figures(text) < 60
 
 
-def select_pages(texts: list[str], *, figure_pages: int = 6, other_pages: int = 9) -> list[PdfPage]:
+def _group_parent_pages(texts: list[str]) -> list[int]:
+    """The likeliest pages for the parent note: those saying "smallest" or "largest" first,
+    then the later ones (the note sits near the end of the accounts)."""
+    pattern = TOPICS["group_parent"][0]
+    found = [i for i, text in enumerate(texts)
+             if text and pattern.search(text) and not _is_contents(text)]
+    found.sort(key=lambda i: (len(_SMALLEST_LARGEST.findall(texts[i])), i), reverse=True)
+    return found[:GROUP_PARENT_PAGES]
+
+
+def select_pages(texts: list[str], *, figure_pages: int = 6, other_pages: int = 11) -> list[PdfPage]:
     """Pick the pages worth reading: the best page for each financial statement (a
     heading plus plenty of figures), and the pages that mention employees, activities,
-    shareholders, the parent and the auditor."""
+    shareholders, the parent (and whose group accounts include the company) and the
+    auditor."""
     chosen: dict[int, PdfPage] = {}
     for topic, (pattern, needs_figures) in TOPICS.items():
+        if topic == "group_parent":
+            for i in _group_parent_pages(texts):
+                chosen.setdefault(i, PdfPage(number=i + 1, text=texts[i])).topics.append(topic)
+            continue
         best: tuple[float, int] | None = None
         for i, text in enumerate(texts):
             if not text or not pattern.search(text) or _looks_like_contents(text):

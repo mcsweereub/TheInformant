@@ -94,8 +94,9 @@ All of this is exact registry data: no LLM, no scraping, about 4 seconds per com
   means new shares were issued, usually a funding round or a share scheme.
 - **Charges** (`charges`): mortgages and other security, with the lenders' names and
   whether each is still outstanding.
-- **Ownership** (`ownership`): corporate owners traced upward to the top of the chain,
-  and the people registered as controlling it.
+- **Ownership** (`ownership`): corporate owners traced upward as far as the UK
+  register goes, and the people registered as controlling it. A parent not on the UK register
+  (usually an overseas one) is where the UK trail ends, not necessarily the top of the group.
 - **Related companies** (`related_companies`): other companies that share current
   officers (sister companies, holding companies, earlier ventures).
 - **Risk flags** (`risk`): rules over the facts above, each with its evidence.
@@ -124,8 +125,9 @@ behind a doubtful figure). Where the next year's accounts restate a figure, thei
 a note says so.
 
 **2. The newest accounts, by an LLM** (`accounts_pdf`): principal activities, employees,
-auditor, ultimate controlling party, substantial shareholders, and any figure step 1 left
-empty. The text comes from the company's own annual report (a text PDF found through its
+auditor, ultimate controlling party, the parents whose group accounts include the company
+(`smallest_group_parent`, `largest_group_parent`), substantial shareholders, and any figure
+step 1 left empty. The text comes from the company's own annual report (a text PDF found through its
 website, investor or corporate site, sitemap or Wikipedia references, accepted only if it names
 the company and the exact year-end date), or else from an OCR of the filed scan. The LLM copies
 figures as printed; code converts the units and drops any figure that isn't on the pages. It can

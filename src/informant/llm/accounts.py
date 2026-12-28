@@ -15,6 +15,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, BeforeValidator, Field
 
+from ..schema import GroupParent
 from ..sectors import Sector
 from .backends.base import CompleteFn
 from .evidence import (
@@ -74,6 +75,7 @@ Give, using only what the pages say (leave a value empty if they don't say it):
 principal_activities: one sentence on what the company does, as the report states it.
 auditor: the name of the audit firm.
 ultimate_controlling_party: the organisation the report names as the ultimate parent or controlling party.
+smallest_group_parent and largest_group_parent: the parent of the smallest, and of the largest, group for which group accounts are drawn up that include this company. Notes often say "the smallest and largest group in which the results are consolidated is that headed by ...": then give the same parent for both. For each give name, registered_office (its registered office address, or else the country it is incorporated in) and copies_from (the address where copies of its group accounts can be obtained). Leave one empty if the pages don't say it: never fill it from the ultimate parent or from an owner.
 employees: the average number of employees in the latest year, as printed.
 substantial_shareholders: organisations the report lists as holding notable stakes (for example in a table of substantial shareholdings), each with its stake as printed. Leave out individual people.
 """ + FINDINGS_GUIDE
@@ -136,10 +138,18 @@ class StakeHolder(BaseModel):
     stake: str
 
 
+class ExtractedParent(BaseModel):
+    name: str
+    registered_office: str
+    copies_from: str
+
+
 class FactsExtraction(BaseModel):
     principal_activities: str
     auditor: str
     ultimate_controlling_party: str
+    smallest_group_parent: ExtractedParent
+    largest_group_parent: ExtractedParent
     employees: str
     substantial_shareholders: Annotated[list[StakeHolder], Field(max_length=20)]
     findings: FindingList = []
@@ -152,6 +162,8 @@ class AccountsResult:
     principal_activities: str | None = None
     auditor: str | None = None
     ultimate_controlling_party: str | None = None
+    smallest_group_parent: GroupParent | None = None
+    largest_group_parent: GroupParent | None = None
     shareholders: list[tuple[str, str | None]] = field(default_factory=list)
     findings: list[ExtractedFinding] = field(default_factory=list)
     measures: list[ExtractedMeasure] = field(default_factory=list)
@@ -290,8 +302,11 @@ def extract_accounts(company_name: str, pages, made_up: date | None,
         return result
     figure_text = _pages_text(pages, ("income_statement", "balance_sheet", "cash_flow", "highlights"),
                               max_chars)
-    fact_text = _pages_text(pages, ("employees", "activities", "shareholders", "parent", "auditor",
-                                    "strategy", "risks", "outlook"), max_chars)
+    # The group accounts note is at the back: put it first so the size limit can't cut it off.
+    fact_pages = sorted(pages, key=lambda p: "group_parent" not in p.topics)
+    fact_text = _pages_text(fact_pages, ("group_parent", "employees", "activities", "shareholders",
+                                         "parent", "auditor", "strategy", "risks", "outlook"),
+                            max_chars)
     # Page text without commas and spaces, so "1,509.9" and "1509.9" both match.
     compact_all = re.sub(r"[,\s]", "", "\n".join(p.text for p in pages))
 
@@ -351,6 +366,27 @@ def extract_accounts(company_name: str, pages, made_up: date | None,
                 words = re.findall(r"[a-z]{3,}", v.lower())
                 return v if words and sum(w in tokens for w in words) / len(words) >= share else None
 
+            def stated_place(value: str) -> str | None:
+                """An address or country: every part, house numbers and postcode included,
+                must be on the pages."""
+                v = " ".join((value or "").split())
+                if not v or echoed(v) or v.lower() in ("unknown", "none", "n/a", "not stated"):
+                    return None
+                parts = re.findall(r"[a-z0-9]+", v.lower())
+                return v if parts and all(part in words_and_numbers for part in parts) else None
+
+            words_and_numbers = set(re.findall(r"[a-z0-9]+", " ".join(p.text for p in pages).lower()))
+            # As with activities: no page about group accounts was read, so don't trust a name.
+            has_group_note = any("group_parent" in p.topics for p in pages)
+
+            def group_parent(x: ExtractedParent) -> GroupParent | None:
+                name = grounded(x.name, 1.0) if has_group_note else None
+                if name is None:
+                    return None
+                return GroupParent(name=fix_ocr_name(name),
+                                   registered_office=stated_place(x.registered_office),
+                                   copies_from=stated_place(x.copies_from))
+
             # Only trust a stated activity when a "principal activities" page was read;
             # otherwise the model improvises from whatever page it was given.
             has_activities_page = any("activities" in p.topics for p in pages)
@@ -358,6 +394,8 @@ def extract_accounts(company_name: str, pages, made_up: date | None,
                                            if has_activities_page else None)
             result.auditor = grounded(d.auditor, 1.0)
             result.ultimate_controlling_party = grounded(d.ultimate_controlling_party, 1.0)
+            result.smallest_group_parent = group_parent(d.smallest_group_parent)
+            result.largest_group_parent = group_parent(d.largest_group_parent)
             employees = parse_figure(d.employees)
             if employees and figure_in_text(d.employees, compact_all) and result.periods:
                 result.periods[0]["employees"] = int(employees)

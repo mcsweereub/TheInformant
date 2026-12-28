@@ -166,6 +166,10 @@ def compare(old: CompanyProfile, new: CompanyProfile) -> Comparison:
                     d.add("financials", "changed", f"{period.period_end} {label.lower()} "
                           f"restated: {b} -> {a}", b, a)
         d.value("financials", "auditor", lambda p: p.financials.auditor)
+        for size in ("smallest", "largest"):
+            d.value("financials", f"{size} group accounts parent",
+                    lambda p, key=f"{size}_group_parent": getattr(p.financials, key)
+                    and getattr(p.financials, key).name)
     if d.checked("charges", lambda p: p.charges.sources):
         d.items("charges", lambda p: p.charges.items, lambda c: (c.charge_number, c.created_on),
                 lambda c: f"{c.created_on} {c.classification or 'charge'}"
@@ -182,9 +186,9 @@ def compare(old: CompanyProfile, new: CompanyProfile) -> Comparison:
                 lambda e: f"{e.event_date or e.filed_on} {e.kind}" + (f" ({e.description})" if e.description else ""),
                 added="new share capital filing", report_removed=False)
     if d.checked("ownership", lambda p: p.ownership.sources):
-        def ultimate(p: CompanyProfile) -> str | None:
+        def chain_end(p: CompanyProfile) -> str | None:
             return next((x.name for x in p.ownership.parents if x.is_ultimate), None)
-        d.value("ownership", "ultimate parent", ultimate)
+        d.value("ownership", "end of UK ownership chain", chain_end)
         d.value("ownership", "direct owner",
                 lambda p: next((x.name for x in p.ownership.parents if x.level == 1), None))
     d.items("risk", lambda p: p.risk.flags, lambda f: f.code, lambda f: f"[{f.severity}] {f.message}",

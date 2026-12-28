@@ -675,6 +675,8 @@ def research_pdf_accounts(profile: CompanyProfile, *, use_llm: bool = True, use_
     fin.principal_activities = fin.principal_activities or result.principal_activities
     fin.auditor = fin.auditor or result.auditor
     fin.ultimate_controlling_party = fin.ultimate_controlling_party or result.ultimate_controlling_party
+    fin.smallest_group_parent = fin.smallest_group_parent or result.smallest_group_parent
+    fin.largest_group_parent = fin.largest_group_parent or result.largest_group_parent
     fin.document_url = doc.url
     pd = profile.political_donations
     if doc.political_statement and not pd.accounts_statement:
@@ -696,7 +698,8 @@ def research_pdf_accounts(profile: CompanyProfile, *, use_llm: bool = True, use_
             holders.add(name.lower())
     emit(progress, "accounts_pdf", "done", f"{added} year(s) of figures", method=doc.method,
          periods=added, url=doc.url)
-    return bool(added or result.principal_activities or result.shareholders or result.findings)
+    return bool(added or result.principal_activities or result.shareholders or result.findings
+                or result.smallest_group_parent or result.largest_group_parent)
 
 
 def research_reasons(profile: CompanyProfile, *, use_llm: bool = True, accounts_cache=None,
