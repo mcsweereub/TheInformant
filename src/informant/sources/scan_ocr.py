@@ -181,7 +181,8 @@ TOPICS = {
 }
 MUST = {
     "pl": re.compile(r"(turnover|revenue|sales|total income|interest income).*\n(.*\n)*.*before (income )?tax", re.I),
-    "bs": re.compile(r"net (\(?liabilities\)?/)?assets|total equity|shareholders['’]? funds", re.I),
+    "bs": re.compile(r"net (\(?liabilities\)?/)?assets|net \(?liabilities|total equity"
+                     r"|shareholders['’]? (funds|deficit)", re.I),
     "cf": re.compile(r"cash (and cash equivalents|at bank)", re.I),
 }
 _GROUP = re.compile(r"consolidated|group", re.I)

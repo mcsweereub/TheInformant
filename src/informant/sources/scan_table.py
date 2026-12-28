@@ -20,7 +20,7 @@ from .scan_totals import adjusted_columns, total_columns
 _OCR_DIGIT = str.maketrans({"O": "0", "o": "0", "D": "0", "Q": "0", "l": "1", "I": "1", "|": "1",
                             "i": "1", "S": "5", "s": "5", "§": "5", "B": "8", "Z": "2", "z": "2", "g": "9"})
 NUM_TOKEN = re.compile(r"^[(\[{]?[-–—−]?[£$€]?[0-9OoDQlI|iSs§BZzg][0-9OoDQlI|iSs§BZzg,.'’ ]*[)\]}]?\*?$")
-DASH = re.compile(r"^[-–—−~_]+$")  # a dash means nil; lone dots and colons are specks
+DASH = re.compile(r"^[-–—−~]+$")  # a dash means nil; lone dots and colons are specks
 
 
 def parse_number(tok: str) -> tuple[float, int] | None:
@@ -52,6 +52,7 @@ def parse_number(tok: str) -> tuple[float, int] | None:
 # --- table structure ---------------------------------------------------------------------------
 
 YEAR = re.compile(r"^(?:19|20)\d\d$")
+DATE = re.compile(r"^\d{1,2}[./]\d{1,2}[./]((?:19|20)?\d\d)$")  # "31.3.24", "31/12/2023"
 
 
 @dataclass
@@ -123,9 +124,15 @@ def detect_unit(words: list[Word], header_y: float, height: float) -> str | None
 def find_columns(lines: list[list[Word]]) -> tuple[list[tuple[float, str]], float] | None:
     """The first line near the top with two or more year headings."""
     for line in lines[:40]:
-        years = [w for w in line if YEAR.match(w.text.strip(".,*"))]
+        years = [(w, w.text.strip(".,*")) for w in line if YEAR.match(w.text.strip(".,*"))]
+        if len(years) < 2:
+            # Dates as headings, but not a sentence that happens to hold two dates.
+            dates = [(w, m.group(1)) for w in line if (m := DATE.match(w.text.strip(".,*")))]
+            words = [w for w in line if re.fullmatch(r"[A-Za-z]{2,}", w.text) and w.text.lower() != "restated"]
+            if len(dates) >= 2 and not words:
+                years = [(w, y if len(y) == 4 else "20" + y) for w, y in dates]
         if len(years) >= 2:
-            return [((w.x0 + w.x1) / 2, w.text.strip(".,*")) for w in years], line[0].yc
+            return [((w.x0 + w.x1) / 2, y) for w, y in years], line[0].yc
     return None
 
 
@@ -179,6 +186,8 @@ def year_groups(labels: list[str]) -> list[int]:
     distinct = sorted(set(labels), reverse=True)
     if len(distinct) == 1:
         return list(range(len(labels)))
+    if len(distinct) > 2:  # misread years, or a longer summary: first year against the rest
+        return [0 if label == labels[0] else 1 for label in labels]
     return [distinct.index(l) for l in labels]
 
 
@@ -260,6 +269,12 @@ def parse_table(words: list[Word], page_width: float, page_height: float) -> Tab
         label = " ".join(label_words).strip(" .:;,-_")
         if label or values:
             rows.append(Row(label, values, line[0].yc))
+    if not found:  # two real years share most rows; inner/outer sub-columns hardly any
+        filled = [r for r in rows if r.values]
+        if len(filled) >= 4 and sum(len(r.values) > 1 for r in filled) < 0.2 * len(filled):
+            for r in filled:
+                r.values = {0: r.values.get(0) or r.values[1]}
+            columns = columns[:1]
     restore_decimals(rows)
     return Table(columns, detect_unit(words, header_y, page_height), rows, header_y, unsure)
 
@@ -304,7 +319,7 @@ LABELS: dict[str, list[re.Pattern[str]]] = {
     "gross_written_premiums": _patterns(
         r"^(total )?gross (premiums? written|written premiums?)$"),
     "operating_profit": _patterns(
-        r"^(group )?(statutory )?(operating|trading) (\(loss\)/|\(loss\) ?/ ?)?(profit|loss)(/\(loss\))?\b(?!.*before (exceptional|amort|(income )?tax))",
+        r"^(group )?(statutory )?(operating|trading) (\(loss\)/|\(loss\) ?/ ?)?(profit|loss)(/\(loss\))?\b(?!.*before (exceptional|amort|impair|goodwill|depreciation|separately|adjust|non|(income )?tax))",
         r"^(profit|loss)( ?/ ?\(?(profit|loss)\)?)? from operations"),
     "profit_before_tax": _patterns(
         # Life insurers print a second figure that leaves out the tax they pay for
@@ -323,8 +338,8 @@ LABELS: dict[str, list[re.Pattern[str]]] = {
     "net_assets": _patterns(
         r"^net (\(?liabilities\)?/|\(?liabilities\)? ?/ ?|\(?assets\)? ?/ ?)?\(?(assets|liabilities)\)?(/\(liabilities\))?$",
         r"^total equity( and shareholder['’]?s['’]? funds)?$",
-        r"^total (shareholders|members)['’]? (funds|equity|deficit)$",
-        r"^(total )?equity shareholders['’]? funds$", r"^shareholders['’]? (funds|deficit)$",
+        r"^total (shareholder ?['’]? ?s|members)['’]? (funds|equity|deficit)$",
+        r"^(total )?equity shareholder ?['’]? ?s['’]? funds$", r"^shareholder ?['’]? ?s['’]? (funds|deficit)$",
         r"^net (assets|liabilities)\b(?!.*excluding)"),
     "cash": _patterns(
         r"^cash (at bank|and cash equivalents|in hand)", r"^cash$", r"^cash and short[- ]term deposits",
@@ -336,7 +351,7 @@ STATEMENT_OF = {"total_income": "pl", "insurance_revenue": "pl", "gross_written_
 
 
 def _clean_label(label: str) -> str:
-    label = re.sub(r"\b(note|notes)\b.*$", "", label, flags=re.I)
+    label = re.sub(r"\b(note|notes)\b.*$", "", label, flags=re.I).replace("’", "'")
     return re.sub(r"[^A-Za-z()/' ]", " ", label).strip()
 
 

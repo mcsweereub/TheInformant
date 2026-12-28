@@ -15,7 +15,7 @@ from collections.abc import Callable
 
 _TOTAL = re.compile(r"total|statutory", re.I)
 # Headings that say one of the columns is not the accounts' own figure.
-_ADJUSTED = re.compile(r"underlying|adjusted|exceptional|non-?underlying|headline|pro-?forma|adjustment", re.I)
+_ADJUSTED = re.compile(r"underlying|adjusted|exceptional|non-?underlying|headline|pro-?forma|adjustment|discontinued", re.I)
 _FIGURE = re.compile(r"^[(\[{]?[-–—−]?[£$€]?\d[\d,.'’]*[)\]}]?\*?$|^[-–—−~_]+$")
 
 
@@ -24,8 +24,12 @@ def _heading_words(words: list, header_y: float, page_width: float) -> tuple[lis
     label ("Total equity"), not a heading."""
     heights = sorted(w.y1 - w.y0 for w in words)
     h = heights[len(heights) // 2]
-    return [w for w in words if w.x0 > page_width * 0.4
-            and header_y - 6 * h <= w.yc <= header_y + 4 * h], h
+    # Headings run down to the first figure (a year is not a figure), 12 lines at most.
+    figures = [w.yc for w in words if w.x0 > page_width * 0.4 and w.yc > header_y + h
+               and _FIGURE.match(w.text) and len(re.sub(r"\D", "", w.text)) >= 3
+               and not re.fullmatch(r"(19|20)\d\d", w.text)]
+    bottom = max(header_y + 4 * h, min(min(figures, default=0) - h / 2, header_y + 12 * h))
+    return [w for w in words if w.x0 > page_width * 0.4 and header_y - 6 * h <= w.yc <= bottom], h
 
 
 def adjusted_columns(words: list, header_y: float, page_width: float) -> bool:

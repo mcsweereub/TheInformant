@@ -29,7 +29,7 @@ from .scan_ocr import (
 )
 from .scan_table import STATEMENT_OF, figures_from, parse_number, parse_table, pick
 
-VERSION = 1  # bump when the reading rules change, so cached readings are redone
+VERSION = 2  # bump when the reading rules change, so cached readings are redone
 # The headline figures to look for on each statement, by kind of company.
 WANTED = {
     None: {"pl": ("turnover", "profit_before_tax"), "bs": ("net_assets", "cash"), "cf": ()},
@@ -108,7 +108,11 @@ def read_filing(pdf: ScanPdf, pages: dict[str, list[int]], engine: str,
         readings[f"{name}/{slot}"] = {"value": value, "raw": f.raw, "checks": f.checks,
                                       "failed": f.failed, "page": page_of.get(STATEMENT_OF[name]),
                                       "unsure": f.unsure}
-    return {"currency": currency_of(seen), "readings": readings}
+    currency = currency_of(seen)
+    if currency == "GBP" and not any("£" in w.text for w in seen):
+        for reading in readings.values():  # no pound sign anywhere: may not be pounds at all
+            reading["unsure"] = True
+    return {"currency": currency, "readings": readings}
 
 
 # --- choosing between engines and between filings ----------------------------------------------
