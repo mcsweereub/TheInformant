@@ -13,7 +13,7 @@ import re
 from dataclasses import dataclass, field
 
 from .scan_ocr import Word, lines_of
-from .scan_totals import total_columns
+from .scan_totals import adjusted_columns, total_columns
 
 # --- numbers ---------------------------------------------------------------------------------
 
@@ -67,6 +67,7 @@ class Table:
     unit: str | None
     rows: list[Row]
     header_y: float
+    unsure: bool = False  # can't tell which column is the accounts' own figure
 
 
 UNIT_PATTERNS = [
@@ -206,13 +207,15 @@ def parse_table(words: list[Word], page_width: float, page_height: float) -> Tab
     lines = [join_split_numbers(line) for line in lines_of(words)]
     words = [w for line in lines for w in line]
     found = find_columns(lines)
-    right_aligned = False
+    right_aligned = unsure = False
     if found:
         headers, header_y = found
         groups = year_groups([l for _, l in headers])
         clusters = value_clusters(words, page_width, header_y)
         n_periods = max(groups) + 1
         totals = total_columns(words, clusters, header_y, page_width, n_periods)
+        unsure = (not totals and len(clusters) > n_periods
+                  and adjusted_columns(words, header_y, page_width))
         if totals:
             # Segment columns: read only the "Total" ones, and drop the other figures.
             anchors, ignore = totals
@@ -258,7 +261,7 @@ def parse_table(words: list[Word], page_width: float, page_height: float) -> Tab
         if label or values:
             rows.append(Row(label, values, line[0].yc))
     restore_decimals(rows)
-    return Table(columns, detect_unit(words, header_y, page_height), rows, header_y)
+    return Table(columns, detect_unit(words, header_y, page_height), rows, header_y, unsure)
 
 
 def restore_decimals(rows: list[Row]) -> None:
@@ -341,6 +344,7 @@ class Figure:
     raw: str
     checks: list[str] = field(default_factory=list)  # identities it passed
     failed: list[str] = field(default_factory=list)
+    unsure: bool = False  # may be from the wrong column: no check can clear this
 
 
 def scale_of(unit: str | None) -> float:
@@ -375,7 +379,7 @@ def figures_from(tables: dict[str, Table]) -> dict[tuple[str, str], Figure]:
         for col, (value, _, raw) in sorted(row.values.items()):
             slot = slots.get(table.columns[col][1])
             if slot and (name, slot) not in out:
-                out[(name, slot)] = Figure(name, slot, value * scale, raw)
+                out[(name, slot)] = Figure(name, slot, value * scale, raw, unsure=table.unsure)
     _check(tables, out)
     return out
 

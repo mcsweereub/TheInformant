@@ -69,14 +69,13 @@ def _table(pdf: ScanPdf, number: int, engine: str, wanted: tuple[str, ...]):
     psm = 4 if engine == "tess4" else 6
     words = tesseract_words(img, psm)
     table = parse_table(words, img.width, img.height)
-    # Only where the normal read falls short, look for white-on-black boxes. Pages that
-    # already work are read exactly as measured.
-    if table is None or table.unit is None or (wanted and not any(pick(table, f) for f in wanted)):
-        more = words_with_inverted_boxes(img, psm)
-        if more is not None:
-            second = parse_table(more, img.width, img.height)
-            if second is not None and (table is None or any(pick(second, f) for f in wanted)):
-                return second, more
+    # White-on-black boxes hide units and column headings ("Statutory"), so where a page
+    # has them, read inside them too.
+    more = words_with_inverted_boxes(img, psm)
+    if more is not None:
+        second = parse_table(more, img.width, img.height)
+        if second is not None and (table is None or not wanted or any(pick(second, f) for f in wanted)):
+            return second, more
     return table, words
 
 
@@ -100,7 +99,8 @@ def read_filing(pdf: ScanPdf, pages: dict[str, list[int]], engine: str) -> dict:
     for (name, slot), f in figures_from(tables).items():
         value = f.value if f.value is not None and f.value == f.value else None  # NaN: no unit
         readings[f"{name}/{slot}"] = {"value": value, "raw": f.raw, "checks": f.checks,
-                                      "failed": f.failed, "page": page_of.get(statement_of[name])}
+                                      "failed": f.failed, "page": page_of.get(statement_of[name]),
+                                      "unsure": f.unsure}
     return {"currency": currency_of(seen), "readings": readings}
 
 
@@ -115,8 +115,25 @@ def digits(reading: dict) -> str:
     return "".join(ch for ch in str(reading.get("raw", "")) if ch.isdigit())
 
 
+def printed_step(reading: dict) -> float:
+    """What one unit of the last printed digit is worth: 100,000 for "31.4" in £m."""
+    parsed = parse_number(str(reading.get("raw", "")).rstrip("~"))
+    if not parsed or not parsed[0] or not reading["value"]:
+        return 0.0
+    return abs(reading["value"] / parsed[0]) * 10 ** -parsed[1]
+
+
+def agree(a: dict, b: dict) -> bool:
+    """The same figure, allowing for one being printed more coarsely (£m against £000)."""
+    if a["value"] is None or b["value"] is None:
+        return False
+    return same(a["value"], b["value"]) or \
+        abs(a["value"] - b["value"]) <= 0.5 * max(printed_step(a), printed_step(b))
+
+
 def passed(reading: dict | None) -> bool:
-    return bool(reading and reading["value"] is not None and reading["checks"] and not reading["failed"])
+    return bool(reading and reading["value"] is not None and reading["checks"] and not reading["failed"]
+                and not reading.get("unsure"))
 
 
 def merge_engines(by_engine: dict[str, dict]) -> dict:
@@ -128,9 +145,15 @@ def merge_engines(by_engine: dict[str, dict]) -> dict:
     # Arithmetic cannot see a wrong unit (all rows scale alike).
     if any(len({r["value"] for _, r in values if digits(r) == digits(o)}) > 1 for _, o in values):
         return {**values[0][1], "checks": [], "failed": ["the engines disagree on the unit"]}
-    for _, r in values:
-        if passed(r):
-            return r
+    good = [r for _, r in values if passed(r)]
+    if good:
+        # Checks can pass on a misread or the wrong column: take the value most of them share.
+        support = [sum(same(r["value"], o["value"]) for o in good) for r in good]
+        best = good[support.index(max(support))]
+        if any(not same(r["value"], best["value"]) and s == max(support)
+               for r, s in zip(good, support, strict=True)):
+            return {**best, "checks": [], "failed": ["the engines disagree"]}
+        return best
     for i, (e1, r1) in enumerate(values):
         for e2, r2 in values[i + 1:]:
             if {e1[:4], e2[:4]} == {"tess", "rapi"} and same(r1["value"], r2["value"]):
@@ -187,8 +210,10 @@ def combine(filings: list[dict], skip: frozenset[str] = frozenset()) -> tuple[li
     for (end, name), cell in cells.items():
         own, later = cell.get("own"), cell.get("later")
         note = None
-        if own and later and same(own[1]["value"], later[1]["value"]):
-            chosen, verified = own, True  # two separate scans print the same figure
+        if own and later and agree(own[1], later[1]):
+            # two separate scans print the same figure: keep the more precise printing
+            chosen = min((own, later), key=lambda pair: printed_step(pair[1]))
+            verified = True
         elif own and later:
             if passed(later[1]):
                 chosen, verified = later, True
@@ -201,6 +226,7 @@ def combine(filings: list[dict], skip: frozenset[str] = frozenset()) -> tuple[li
         else:
             chosen = own or later
             verified = passed(chosen[1])
+        verified = verified and not chosen[1].get("unsure")
         source = filings[chosen[0]]
         period = periods.setdefault(end, {"period_end": end.isoformat(), "currency": source["currency"],
                                           "source_url": source["url"], "filed_on": source["filed_on"],

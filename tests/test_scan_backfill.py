@@ -3,8 +3,8 @@
 from datetime import date
 
 from informant.sources.scan_backfill import combine, merge_engines
-from informant.sources.scan_ocr import Word
-from informant.sources.scan_totals import total_columns
+from informant.sources.scan_ocr import Word, choose
+from informant.sources.scan_totals import adjusted_columns, total_columns
 
 
 def reading(value, raw="1,000", checks=(), failed=()):
@@ -64,3 +64,43 @@ def test_segment_total_columns_are_chosen():
 
 def test_plain_two_column_page_is_left_alone():
     assert total_columns([word("Total", 1800)], [1500, 1800], 100, 2480, 2) is None
+
+
+def test_a_rounded_comparative_agrees_and_the_precise_figure_is_kept():
+    periods, _ = combine([filing(2025, profit_before_tax__prior=reading(31.4e6, "31.4")),
+                          filing(2024, profit_before_tax__cur=reading(31_396_000, "31,396"))])
+    assert periods[0]["profit_before_tax"] == 31_396_000
+    assert periods[0]["unverified"] == [] and periods[0]["notes"] == []
+
+
+def test_passing_engines_that_disagree_are_not_verified():
+    merged = merge_engines({"tess4": reading(5e6, "5", ["x"]), "rapid": reading(6e6, "6", ["x"])})
+    assert not merged["checks"]
+    merged = merge_engines({"tess4": reading(5e6, "5", ["x"]), "tess6": reading(6e6, "6", ["x"]),
+                            "rapid": reading(6e6, "6", ["x"])})
+    assert merged["value"] == 6e6 and merged["checks"]
+
+
+def test_unsure_column_stays_unverified_even_when_years_agree():
+    unsure = {**reading(5e6, checks=["x"]), "unsure": True}
+    periods, _ = combine([filing(2025, turnover__prior=unsure), filing(2024, turnover__cur=unsure)])
+    assert periods[0]["unverified"] == ["turnover"]
+
+
+def test_statutory_columns_are_chosen_over_underlying():
+    # Statutory 2025 | Underlying 2024 | Exceptional 2024 | Statutory 2024
+    words = [word("Statutory", 1200, 60), word("Underlying", 1500, 60), word("Statutory", 2100, 60),
+             word("111", 1200, 200), word("222", 1500, 200), word("333", 1800, 200),
+             word("444", 2100, 200)]
+    anchors, ignore = total_columns(words, [1200, 1500, 1800, 2100], 100, 2480, 2)
+    assert anchors == [(1200, 0), (2100, 1)] and ignore(words[4]) and ignore(words[5])
+    # Only the first heading could be read: don't guess that the next column is last year.
+    assert total_columns(words[:1] + words[3:], [1200, 1500, 1800, 2100], 100, 2480, 2) is None
+    assert adjusted_columns(words, 100, 2480)
+
+
+def test_a_restatement_note_ranks_below_the_balance_sheet():
+    figures = "\n".join(f"row {n},000" for n in range(100, 120))
+    real = f"Consolidated balance sheet\n{figures}\nNet assets 1,000"
+    note = f"Consolidated balance sheet (impacted lines)\nAs reported Adjustment\n{figures}\nNet assets 9,000"
+    assert choose([note, real])["bs"] == [1, 0]

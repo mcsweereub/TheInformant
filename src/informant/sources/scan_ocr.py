@@ -7,6 +7,7 @@ RapidOCR is an optional second engine (`uv sync --extra scan`).
 from __future__ import annotations
 
 import io
+import logging
 import os
 import re
 import threading
@@ -61,6 +62,7 @@ class ScanPdf:
     def __init__(self, data: bytes) -> None:
         from pypdf import PdfReader
 
+        logging.getLogger("pypdf").setLevel(logging.ERROR)  # xref warnings are noise here
         self._reader = PdfReader(io.BytesIO(data))
         self._lock = threading.Lock()  # pypdf readers are not thread-safe
 
@@ -153,7 +155,7 @@ def rapid_words(img: Image.Image) -> list[Word]:
     if _rapid is None:
         from rapidocr import RapidOCR
 
-        _rapid = RapidOCR()
+        _rapid = RapidOCR(params={"Global.log_level": "error"})
     result = _rapid(np.array(img.convert("RGB")))
     if result.boxes is None:
         return []
@@ -185,6 +187,13 @@ MUST = {
 _GROUP = re.compile(r"consolidated|group", re.I)
 
 
+def restatement_note(heading_line: str, text: str) -> bool:
+    """A note explaining a restatement ("impacted lines", "as reported | adjustment |
+    restated") looks like the statement itself but holds only some of its rows."""
+    return "impacted" in heading_line.lower() or bool(
+        re.search(r"as (previously )?(reported|stated)", text, re.I) and re.search(r"adjustment", text, re.I))
+
+
 def heading(text: str, pattern: re.Pattern[str]) -> str | None:
     top = [line.strip(" .,:;'‘’\"*|") for line in text.splitlines() if line.strip()][:8]
     for line in top + [f"{a} {b}" for a, b in zip(top, top[1:], strict=False)]:  # wrapped headings
@@ -208,7 +217,8 @@ def choose(texts: list[str]) -> dict[str, list[int]]:
             figures = len(_NUMBER.findall(t))
             if figures < 12:
                 continue
-            scored.append((1 if MUST[topic].search(t) else 0, 2 if _GROUP.search(h) else 1, figures, i))
+            scored.append((not restatement_note(h, t), 1 if MUST[topic].search(t) else 0,
+                           2 if _GROUP.search(h) else 1, figures, i))
         scored.sort(reverse=True)
         chosen[topic] = [i for *_, i in scored[:3]]
     return chosen
