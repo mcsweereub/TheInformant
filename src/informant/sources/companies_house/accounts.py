@@ -9,7 +9,8 @@ Larger companies (groups, PLCs) usually file a PDF only; those figures can't be
 read this way. They are listed for the scanned-accounts reader (../scan_backfill.py).
 
 A subsidiary may also file its parent's group accounts on its own record (type
-PARENT_ACC). Those are only listed, with a link: none of their figures are read.
+PARENT_ACC). Those are listed with a link. None of their figures are read; their explanations of
+the group's results are (sources/reasons.py), and kept apart from the company's own.
 """
 
 from __future__ import annotations
@@ -207,10 +208,12 @@ def parent_accounts(number: str, items: list[dict]) -> list[ParentAccounts]:
             continue
         values = item.get("description_values") or {}
         end = _parent_period_end(values)
-        chosen.setdefault(end or n, ParentAccounts(  # undated ones can't be told apart
+        held = ParentAccounts(
             period_end=end, filed_on=_iso_date(item.get("date")),
             description=values.get("description"), pages=item.get("pages"),
-            document_url=filing_document_url(number, item)))
+            document_url=filing_document_url(number, item))
+        held._meta_url = (item.get("links") or {}).get("document_metadata")
+        chosen.setdefault(end or n, held)  # undated ones can't be told apart
     return sorted(chosen.values(), key=lambda p: p.period_end or date.min, reverse=True)
 
 

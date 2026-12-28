@@ -59,6 +59,51 @@ def _print_reasons(profile: CompanyProfile) -> None:
                 say(f'      p.{c.page}: "{c.quote}"')
 
 
+def _print_parent_reasons(profile: CompanyProfile) -> None:
+    """The parent's reasons, set apart from the company's own and each labelled with who it
+    is about. As above, document text is never treated as terminal markup."""
+    fin = profile.financials
+    if not fin.parent_accounts_read:
+        return
+
+    def say(line: str) -> None:
+        out.print(line, highlight=False, markup=False)
+
+    parent = next((d.parent_name for d in fin.parent_drivers if d.parent_name), None)
+    say(f"Why the parent{f' ({parent})' if parent else ''} says results changed. These are its "
+        "group accounts: figures are the group's, not this company's:")
+    # Said once: many of the figures are counts or percentages, not money.
+    foreign = sorted({d.currency for d in fin.parent_drivers if d.currency and d.currency != "GBP"})
+    if foreign:
+        say(f"  The group accounts are in {', '.join(foreign)}.")
+    for year in sorted({r.period_end for r in fin.parent_accounts_read}
+                       | {d.period_end for d in fin.parent_drivers}, reverse=True):
+        reasons = [d for d in fin.parent_drivers if d.period_end == year]
+        if not reasons:
+            lost = any(r.period_end == year and r.dropped for r in fin.parent_accounts_read)
+            say(f"  group year to {year}: no reason given" + (" that could be checked" if lost else ""))
+            continue
+        say(f"  group year to {year}")
+        for d in reasons:
+            if d.scope == "subsidiary":
+                who = "About this company"
+            elif d.scope == "segment":
+                who = f"About the group's {d.part} part, which includes this company"
+            elif d.part:
+                who = f"Group accounts, about {d.part} (not shown to include this company)"
+            else:
+                who = "About the whole group"
+            figures = f" {d.from_value or '?'} -> {d.to_value or '?'}" if d.from_value or d.to_value else ""
+            direction = "" if d.direction == "context" else f" {d.direction}"
+            say(f'    {who}: "{d.measure}"{direction}{figures}: {d.explanation} [{d.cause}]')
+            if d.own_direction and d.direction in ("up", "down") and d.own_direction != d.direction:
+                say(f"      Note: this company's own figure went {d.own_direction} that year.")
+            for c in d.citations:
+                say(f'      p.{c.page}: "{c.quote}"')
+            if d.membership:
+                say(f'      p.{d.membership.page}, placing this company there: "{d.membership.quote}"')
+
+
 def _print_parent_accounts(profile: CompanyProfile) -> None:
     """Links to the parent's group accounts, set apart from the company's own."""
     held = profile.financials.parent_accounts
@@ -111,6 +156,7 @@ def _print_registry(profile: CompanyProfile) -> None:
                               f" (copies from {parent.copies_from})" if parent.copies_from else ""])
             out.print(f"{label}: {parent.name}{detail}", highlight=False, markup=False)
     _print_reasons(profile)
+    _print_parent_reasons(profile)
     _print_parent_accounts(profile)
     for note in fin.notes:
         out.print(f"  [dim]accounts: {escape(note)}[/dim]", highlight=False)

@@ -76,8 +76,10 @@ All of this is exact registry data: no LLM, no scraping, about 4 seconds per com
   11 years). Small companies often file no profit and loss account, so turnover may be absent.
 - **The parent's group accounts** (`financials.parent_accounts`): a subsidiary excused its own
   audit files its parent's consolidated accounts under its own number. They are listed by year end
-  with a link and labelled as the parent's. No figures or reasons are read from them, so nothing of
-  the group's is mixed into the company's own. See [docs/parent-accounts.md](docs/parent-accounts.md).
+  with a link and labelled as the parent's. The newest three are read for the parent's explanation
+  of results (`financials.parent_drivers`, `parent_reasons` step, needs Claude), each labelled as
+  about the group, a segment or the company itself. No figure of the group's is mixed into the
+  company's own. See [docs/parent-accounts.md](docs/parent-accounts.md).
 - **Banks and insurers** have no turnover, so they get their own figures, and neither turnover
   nor cash is shown. They are recognised by SIC code (bank 64191; insurer 65110, 65120, 65201,
   65202; not insurance brokers). Profit is always statutory, never "adjusted" or "underlying".
@@ -591,6 +593,7 @@ informant --env-file C:/path/informant.env lookup ...   # use a different settin
 `{"event": "progress", "stage": "crawl", "status": "done", "message": "5 pages read", "data": {...}, "ts": "..."}`.
 Stages, in order: `resolve`, `companies_house`, `registry_details`, `wikipedia`,
 `website_discovery`, `crawl`, `extract`, `llm`, `accounts_scan`, `accounts_pdf`, `accounts_reasons`,
+`parent_reasons`,
 `news`, `save`. Status is `started`, `done`,
 `skipped` or `failed`. `registry_details` also sends `progress` events naming each
 step ("Reading filed accounts", "Tracing ownership"...).

@@ -271,6 +271,35 @@ class ParentAccounts(BaseModel):
     description: str | None = None  # as the register words it
     pages: int | None = None
     document_url: str | None = None
+    # Document metadata URL, to download it. Not part of the output.
+    _meta_url: str | None = PrivateAttr(default=None)
+
+
+class ParentDriver(BaseModel):
+    """Why the parent says results changed, from its group accounts filed on this company's
+    record. A separate type from Driver on purpose: it has no `metrics`, so it can never be
+    attached to one of this company's figures."""
+
+    # Who the words are about. subsidiary: they name this company. segment: a division the
+    # report says this company is part of. group: everything else.
+    scope: Literal["group", "segment", "subsidiary"]
+    part: str | None = None  # the division, region or business the words are about, if not all of it
+    parent_name: str | None = None  # None: not found in the text
+    parent_number: str | None = None
+    currency: str | None = None  # of the group accounts
+    filing_period_end: date | None = None  # this company's year the filing was made for
+    period_end: date  # the group's year explained
+    measure: str
+    direction: Literal["up", "down", "mixed", "context"]
+    from_value: str | None = None  # the group's figures, as printed
+    to_value: str | None = None
+    explanation: str
+    cause: Literal["company", "outside", "mixed", "perimeter", "calendar"]
+    citations: list[Citation] = Field(default_factory=list)
+    # For scope segment: the words that place this company in the division.
+    membership: Citation | None = None
+    # Which way this company's own figure of the same name moved in the same year, if held.
+    own_direction: Literal["up", "down"] | None = None
 
 
 class GroupParent(BaseModel):
@@ -283,7 +312,7 @@ class GroupParent(BaseModel):
 
 class Financials(Sourced):
     """Figures from filed accounts, newest period first. Apart from `parent_accounts`,
-    everything here is the company's own."""
+    `parent_drivers` and `parent_accounts_read`, everything here is the company's own."""
 
     periods: list[FinancialPeriod] = Field(default_factory=list)
     latest_filing_format: Literal["ixbrl", "pdf"] | None = None  # how the newest accounts were filed
@@ -298,6 +327,8 @@ class Financials(Sourced):
     drivers: list[Driver] = Field(default_factory=list)  # newest year first
     accounts_read: list[AccountsRead] = Field(default_factory=list)  # filings read for reasons
     parent_accounts: list[ParentAccounts] = Field(default_factory=list)  # newest year first
+    parent_drivers: list[ParentDriver] = Field(default_factory=list)  # the group's reasons
+    parent_accounts_read: list[AccountsRead] = Field(default_factory=list)  # group year ends
     # (statement, document URL) about political donations, found while reading the
     # accounts; the pipeline moves it to political_donations. Not part of the output.
     _political_statement: tuple[str, str | None] | None = PrivateAttr(default=None)
