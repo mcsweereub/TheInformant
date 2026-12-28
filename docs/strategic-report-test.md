@@ -176,7 +176,7 @@ What changed:
 
 ### The other filings used before
 
-The 27 downloaded filings (development and unseen sets above; 05183743 had nothing to download) were re-run.
+The 28 downloaded filings (development and unseen sets above; 05183743 had nothing to download) were re-run.
 Besides the five, four changed, each gaining pages of the same note: John Lewis (34-35 to 33-36), Fuller's
 (132-133 to 131-134), Domino's (156-157 to 154-157) and 08885072 (112-113 to 111-113). None lost its note.
 Lidl still has none, rightly.
