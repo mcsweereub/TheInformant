@@ -3,6 +3,8 @@ is unchanged. No real OCR or model calls."""
 
 from datetime import date
 
+import pytest
+
 from informant.changes import compare
 from informant.cli.common import out
 from informant.cli.render import _print_registry
@@ -23,7 +25,7 @@ from informant.sources import scan_backfill
 from informant.sources.accounts_pdf import PdfPage
 from informant.sources.scan_backfill import Filing, backfill
 from informant.sources.scan_ocr import choose
-from informant.sources.scan_table import Row, Table, pick
+from informant.sources.scan_table import Row, Table, figures_from, pick
 from informant.storage import index_entry
 
 BANK, INSURER, ORDINARY = "64191", "65120", "41201"
@@ -236,3 +238,95 @@ def test_a_statutory_insurers_account_is_found_as_the_profit_and_loss_page():
     account = f"Profit and loss account\nEarned premiums\n{rows}\nProfit before tax 1,000"
     other = f"Profit and loss account\n{rows}\nrow 1,000\nrow 2,000\nrow 3,000"
     assert choose([other, account], "insurer")["pl"][0] == 1
+
+
+# --- real labels from bank and insurer statements (figures in millions) -------------------
+
+# Prudential 2025, US$m. 5,121 includes the tax paid for policyholders.
+BOTH = "Profit before tax (being tax attributable to shareholders' and policyholders' returns)"
+SHAREHOLDERS = "Profit before tax attributable to shareholders' returns"
+PRUDENTIAL = (
+    (BOTH, 5121, 3300),
+    ("Tax charge attributable to policyholders' returns", -180, -347),
+    (SHAREHOLDERS, 4941, 2953),
+    ("Total tax charge attributable to shareholders' and policyholders' returns", -1002, -885),
+    ("Remove tax charge attributable to policyholders' returns", 180, 347),
+    ("Tax charge attributable to shareholders' returns", -822, -538),
+    ("Profit for the year", 4119, 2415),
+)
+
+
+def labels(figure: str, *rows: str) -> list[str]:
+    return [r.label for r in pick(table(*((label, 2.0, 1.0) for label in rows)), figure)]
+
+
+@pytest.mark.parametrize("apostrophe", ["'", "\u2019", ""])
+def test_life_insurer_takes_the_shareholders_profit_and_verifies_it(apostrophe):
+    pl = table(*((label.replace("'", apostrophe), a, b) for label, a, b in PRUDENTIAL))
+    figures = figures_from({"pl": pl})
+    for year, value in (("cur", 4941), ("prior", 2953)):
+        pbt = figures[("profit_before_tax", year)]
+        assert pbt.value == value * 1_000_000
+        assert "PBT + tax = PAT" in pbt.checks
+
+
+def test_policyholder_line_is_never_taken_even_alone():
+    # If the shareholders' line is unreadable, no figure is better than the wrong one.
+    assert labels("profit_before_tax", BOTH) == []
+
+
+def test_shareholders_line_wins_when_the_other_label_is_wrapped():
+    first = "Profit before tax (being tax attributable to shareholders' and"
+    assert labels("profit_before_tax", first, SHAREHOLDERS)[0] == SHAREHOLDERS
+
+
+def test_natwest_operating_profit_before_tax_is_the_statutory_line():
+    pl = table(("Total income", 16641, 14703), ("Profit before impairment losses", 8300, 6500),
+               ("Impairment losses", -592, -305), ("Operating profit before tax", 7708, 6195))
+    assert [r.label for r in pick(pl, "profit_before_tax")] == ["Operating profit before tax"]
+    assert not pick(pl, "operating_profit")
+    assert figures_from({"pl": pl})[("profit_before_tax", "cur")].value == 7_708_000_000
+
+
+def test_a_plain_profit_before_tax_line_beats_the_operating_one():
+    got = labels("profit_before_tax", "Operating profit before tax", "Profit before tax")
+    assert got[0] == "Profit before tax"
+
+
+@pytest.mark.parametrize("label", [
+    "Profit before impairment losses", "Underlying operating profit before tax",
+    "Adjusted operating profit before tax", "Operating profit before tax and exceptional items",
+    "Adjusted profit before tax attributable to shareholders' returns",
+])
+def test_not_a_statutory_profit_before_tax(label):
+    assert labels("profit_before_tax", label) == []
+
+
+@pytest.mark.parametrize("label", [
+    "Profit or loss on ordinary activities before tax",  # SI 2008/410
+    "Profit on ordinary activities before tax", "Profit/(loss) before tax",
+    "(Loss)/profit before taxation", "Profit before tax from continuing operations",
+])
+def test_profit_before_tax_wordings(label):
+    assert labels("profit_before_tax", label) == [label]
+
+
+@pytest.mark.parametrize("label", [
+    "Deposits at amortised cost from customers",  # Barclays Bank
+    "Deposits by customers", "Deposits from customers", "Customer deposits", "Customer accounts",
+])
+def test_customer_deposit_wordings(label):
+    assert labels("customer_deposits", label) == [label]
+
+
+def test_barclays_takes_deposits_from_customers_not_banks():
+    bs = table(("Deposits at amortised cost from banks", 14000, 13000),
+               ("Deposits at amortised cost from customers", 324358, 306124))
+    assert figures_from({"bs": bs})[("customer_deposits", "cur")].value == 324_358_000_000
+    assert labels("customer_deposits", "Deposits by banks", "Deposits from banks") == []
+
+
+def test_bank_prompt_names_the_deposit_wordings():
+    _, asked = read("bank", BANK_PAGE, total_income="1,300.5", profit_before_tax="60.5")
+    assert '"deposits by customers"' in asked["prompt"]
+    assert '"deposits at amortised cost from customers"' in asked["prompt"]
