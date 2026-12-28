@@ -173,6 +173,13 @@ def test_llm_keeps_an_insurers_two_top_lines_apart():
     assert not {"turnover", "cash", "total_income", "customer_deposits"} & asked["fields"]
 
 
+def test_llm_asks_an_insurer_for_the_shareholders_profit_before_tax():
+    _, asked = read("insurer", "Profit before tax 210.0", profit_before_tax="210.0")
+    assert "take the shareholders' line" in asked["prompt"]
+    assert '"profit before tax attributable to shareholders\' returns"' in asked["prompt"]
+    assert "Never take the line that includes policyholders' tax" in asked["prompt"]
+
+
 def test_llm_asks_an_ordinary_company_for_turnover():
     got, asked = read(None, "Revenue 2,148.7", turnover="2,148.7")
     assert got["turnover"] == 2_148_700_000 and "total_income" not in asked["fields"]
