@@ -19,6 +19,7 @@ from ..schema import Citation, FinancialPeriod, ParentDriver
 from ..sources.website.extract import legal_key
 from .evidence import at_most
 from .reasons import (
+    CONNECTS_RULE,
     MAX_REASONS,
     QUOTE_LIMIT,
     SAME_YEAR_DAYS,
@@ -45,6 +46,8 @@ quote: the words that give the reason, copied exactly from the pages, at most 30
 about: who the reason is about: group (the whole group), part (one division, region, business or other company in it) or subsidiary (the named subsidiary itself, only if the pages name it).
 part: for about "part", the name the pages give that division, region, business or company; otherwise empty.
 membership_quote: for about "part", words copied exactly from the pages that say the named subsidiary belongs to that part and name both; empty if the pages don't say. Never infer it from the subsidiary's name or activity.
+
+""" + CONNECTS_RULE + """
 
 Never name a person: give their role instead, and choose words to quote that name nobody. Only record reasons the text states: never work one out yourself. A figure that moved with no explanation gets no record. If the pages give no reasons, return an empty list."""
 

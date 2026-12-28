@@ -42,7 +42,7 @@ def _print_reasons(profile: CompanyProfile) -> None:
         reasons = [d for d in fin.drivers if d.period_end == year]
         if not reasons:
             lost = any(r.period_end == year and r.dropped for r in fin.accounts_read)
-            say(f"  {year}: the accounts give no reason" + (" that could be checked" if lost else ""))
+            say(f"  {year}: the accounts give no reason" + (" that passed the checks" if lost else ""))
             continue
         say(f"  {year}")
         for d in reasons:
@@ -81,7 +81,7 @@ def _print_parent_reasons(profile: CompanyProfile) -> None:
         reasons = [d for d in fin.parent_drivers if d.period_end == year]
         if not reasons:
             lost = any(r.period_end == year and r.dropped for r in fin.parent_accounts_read)
-            say(f"  group year to {year}: no reason given" + (" that could be checked" if lost else ""))
+            say(f"  group year to {year}: no reason given" + (" that passed the checks" if lost else ""))
             continue
         say(f"  group year to {year}")
         for d in reasons:
