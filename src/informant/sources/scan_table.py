@@ -285,7 +285,8 @@ def _patterns(*ps: str) -> list[re.Pattern[str]]:
 
 # "Group statutory turnover" / "Group statutory profit before tax": large groups often show
 # a figure including joint ventures first; the statutory one is the one to keep.
-_PL = r"(\(?(profit|loss)\)?)( ?/ ?\(?(profit|loss)\)?)?"
+# "Profit", "(Loss)/profit", or the statutory formats' "Profit or loss".
+_PL = r"(\(?(profit|loss)\)?)( ?(/|or) ?\(?(profit|loss)\)?)?"
 LABELS: dict[str, list[re.Pattern[str]]] = {
     "turnover": _patterns(
         r"^(group )?statutory (turnover|revenue)",
@@ -296,19 +297,25 @@ LABELS: dict[str, list[re.Pattern[str]]] = {
         r"^(group )?(statutory )?total (operating )?income$",
         r"^(group )?(statutory )?net operating income$"),
     "customer_deposits": _patterns(
-        r"^customer (accounts|deposits)$", r"^deposits (from|by) customers$",
+        r"^customer (accounts|deposits)$", r"^deposits( at amortised cost)? (from|by) customers$",
         r"^(amounts )?(due|owed) to customers$"),
     # Insurers. Two different measures, each with its own labels.
     "insurance_revenue": _patterns(r"^(group )?(total )?insurance revenue$"),
     "gross_written_premiums": _patterns(
         r"^(total )?gross (premiums? written|written premiums?)$"),
     "operating_profit": _patterns(
-        r"^(group )?(statutory )?(operating|trading) (\(loss\)/|\(loss\) ?/ ?)?(profit|loss)(/\(loss\))?\b(?!.*before (exceptional|amort))",
+        r"^(group )?(statutory )?(operating|trading) (\(loss\)/|\(loss\) ?/ ?)?(profit|loss)(/\(loss\))?\b(?!.*before (exceptional|amort|(income )?tax))",
         r"^(profit|loss)( ?/ ?\(?(profit|loss)\)?)? from operations"),
     "profit_before_tax": _patterns(
+        # Life insurers print a second figure that leaves out the tax they pay for
+        # policyholders. That one is the shareholders' profit, so it comes first.
+        rf"^(group )?(statutory )?{_PL} before (income )?tax(ation)? attributable to "
+        r"shareholders['’ ]*(returns|profits?)?( from continuing operations)?$",
         rf"^(group )?(statutory )?{_PL}( on ordinary activities)? before (income )?tax(ation)?$",
         rf"^(group )?(statutory )?{_PL}( on ordinary activities)? before (income )?tax",
-        r"^(group )?(profit|loss).{0,25}before (income )?tax"),
+        r"^(group )?(profit|loss).{0,25}before (income )?tax",
+        # NatWest's statutory line. Last, so a plain "profit before tax" line wins.
+        rf"^(group )?(statutory )?operating {_PL} before (income )?tax(ation)?$"),
     "profit_after_tax": _patterns(
         r"^(group )?(\(?loss\)?|profit).{0,20}for the (financial )?(year|period)",
         r"(profit|loss).{0,20}after (income )?tax",
@@ -344,6 +351,8 @@ def pick(table: Table, figure: str) -> list[Row]:
         for row in table.rows:
             label = _clean_label(row.label)
             if row.values and pattern.search(label) and not _NOT_STATUTORY.search(label):
+                if figure == "profit_before_tax" and re.search(r"policy\s*holder", label, re.I):
+                    continue  # includes policyholders' tax, yet still adds up with the total tax
                 if figure == "total_income" and re.search(r"net\s*operating", label, re.I) \
                         and any(r.y < row.y and re.search("impairment", r.label, re.I) for r in table.rows):
                     continue  # after bad debts have come off: not the top line

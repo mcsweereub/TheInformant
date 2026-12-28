@@ -61,7 +61,7 @@ FIGURES_PROMPT = _PROMPT_START + "turnover (revenue), gross_profit, operating_pr
 
 BANK_FIGURES_PROMPT = _PROMPT_START + """This company is a bank.
 total_income: the line "total income" or "total operating income", which is after interest paid. Never use "revenue", "interest income" or "interest receivable": those are before interest paid. Use "net operating income" only if it comes before the impairment charge.
-Also give profit_before_tax, profit_after_tax, total_assets, net_assets (total equity, not total liabilities) and customer_deposits ("customer accounts", "customer deposits" or "deposits from customers"; never deposits by or from banks).""" + _PROMPT_END
+Also give profit_before_tax, profit_after_tax, total_assets, net_assets (total equity, not total liabilities) and customer_deposits ("customer accounts", "customer deposits", "deposits from customers", "deposits by customers" or "deposits at amortised cost from customers"; never deposits by or from banks).""" + _PROMPT_END
 
 INSURER_FIGURES_PROMPT = _PROMPT_START + """This company is an insurer.
 insurance_revenue: the line "insurance revenue", if the pages show it.
