@@ -75,8 +75,9 @@ UNIT_PATTERNS = [
     # A bare "m" only counts when it follows a "£" token (see detect_unit): on its own it is
     # usually OCR noise from a box edge (measured: Wates).
     (re.compile(r"(£|\$|€|e|E|f)\s*['’`]?\s*m(n|illion)?$|millions", re.I), "millions"),
-    # "000" must not be the end of a number like 500,000.
-    (re.compile(r"(£|\$|€|e|f)?\s*['’`]?\s*(?<![\d,.])000|thousands", re.I), "thousands"),
+    # "000" must not be part of a number: not the end of 500,000, nor the start of a company
+    # number such as 00068835 printed under a balance sheet in whole pounds (measured: Reliance).
+    (re.compile(r"(£|\$|€|e|f)?\s*['’`]?\s*(?<![\d,.])000(?![,.]?\d)|thousands", re.I), "thousands"),
     (re.compile(r"(£|\$|€)\s*bn", re.I), "billions"),
 ]
 
@@ -310,7 +311,9 @@ LABELS: dict[str, list[re.Pattern[str]]] = {
     # Banks. "Revenue" is deliberately absent: it can include all interest received.
     "total_income": _patterns(
         r"^(group )?(statutory )?total (operating )?income$",
-        r"^(group )?(statutory )?net operating income$"),
+        r"^(group )?(statutory )?net operating income$",
+        # Small banks' own subtotal of interest and fees (Reliance).
+        r"^(group )?(statutory )?operating income$"),
     "customer_deposits": _patterns(
         r"^customer (accounts|deposits)$", r"^deposits( at amortised cost)? (from|by) customers$",
         r"^(amounts )?(due|owed) to customers$"),
@@ -340,7 +343,8 @@ LABELS: dict[str, list[re.Pattern[str]]] = {
         r"^total equity( and shareholder['’]?s['’]? funds)?$",
         r"^total (shareholder ?['’]? ?s|members)['’]? (funds|equity|deficit)$",
         r"^(total )?equity shareholder ?['’]? ?s['’]? funds$", r"^shareholder ?['’]? ?s['’]? (funds|deficit)$",
-        r"^net (assets|liabilities)\b(?!.*excluding)"),
+        r"^net (assets|liabilities)\b(?!.*excluding)",
+        r"^(total )?members['’]? funds$"),  # mutuals have members, not shareholders
     "cash": _patterns(
         r"^cash (at bank|and cash equivalents|in hand)", r"^cash$", r"^cash and short[- ]term deposits",
         r"^cash and balances at central banks?"),
@@ -359,6 +363,10 @@ def _clean_label(label: str) -> str:
 _NOT_STATUTORY = re.compile(r"underlying|adjust|excluding|before\s*tax(ation)?\s*and\b", re.I)
 
 
+# Bad debts, under the names banks give the line.
+_BAD_DEBTS = re.compile(r"impairment|(credit|loan) loss|bad (and doubtful )?debts?", re.I)
+
+
 def pick(table: Table, figure: str) -> list[Row]:
     """Rows whose label matches, best pattern first, top of page first."""
     hits = []
@@ -368,8 +376,9 @@ def pick(table: Table, figure: str) -> list[Row]:
             if row.values and pattern.search(label) and not _NOT_STATUTORY.search(label):
                 if figure == "profit_before_tax" and re.search(r"policy\s*holder", label, re.I):
                     continue  # includes policyholders' tax, yet still adds up with the total tax
-                if figure == "total_income" and re.search(r"net\s*operating", label, re.I) \
-                        and any(r.y < row.y and re.search("impairment", r.label, re.I) for r in table.rows):
+                if figure == "total_income" and re.search(r"operating\s*income", label, re.I) \
+                        and not re.search("total", label, re.I) \
+                        and any(r.y < row.y and _BAD_DEBTS.search(r.label) for r in table.rows):
                     continue  # after bad debts have come off: not the top line
                 hits.append((rank, row.y, row))
     hits.sort(key=lambda h: (h[0], h[1]))
