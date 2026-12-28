@@ -104,8 +104,12 @@ def index_entry(profile: CompanyProfile, file_name: str,
         "customer_deposits": latest.customer_deposits if latest else None,
         "profit_before_tax": latest.profit_before_tax if latest else None,
         "employees": latest.employees if latest else None,
+        # ultimate_parent is only a UK company at the top of the register chain; where the
+        # chain leaves the UK register, that entry isn't known to be the top of anything.
         "ultimate_parent": next((p.name for p in reversed(profile.ownership.parents)
-                                 if p.is_ultimate), None),
+                                 if p.is_ultimate and not p.uk_trail_ends), None),
+        "uk_trail_ends_at": next((p.name for p in reversed(profile.ownership.parents)
+                                  if p.uk_trail_ends), None),
         "flags": {sev: sum(1 for f in profile.risk.flags if f.severity == sev)
                   for sev in ("high", "warning", "info")},
         "schema_version": profile.schema_version,

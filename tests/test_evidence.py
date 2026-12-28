@@ -101,6 +101,8 @@ def test_accounts_give_findings_too():
             return Completion(FiguresExtraction(years=[]), "test")
         return Completion(FactsExtraction(
             principal_activities="", auditor="", ultimate_controlling_party="", employees="",
+            smallest_group_parent=dict(name="", registered_office="", copies_from=""),
+            largest_group_parent=dict(name="", registered_office="", copies_from=""),
             substantial_shareholders=[],
             findings=[finding(finding="It will stop cargo by 2027.", quote="will exit cargo by 2027")],
             measures=[measure(name="aircraft on lease", value="14 aircraft", quote="We lease 14 aircraft")]), "test")

@@ -223,7 +223,9 @@ def fake_complete(figures: dict, facts: dict):
     def complete(system, user, schema):
         if schema is FiguresExtraction:
             return Completion(FiguresExtraction(**figures), "ollama/test")
-        return Completion(FactsExtraction(**facts), "ollama/test")
+        none = dict(name="", registered_office="", copies_from="")
+        facts_ = {"smallest_group_parent": none, "largest_group_parent": none, **facts}
+        return Completion(FactsExtraction(**facts_), "ollama/test")
     return complete
 
 

@@ -4,7 +4,7 @@
     mapping.py    core data: identity, SIC codes, address, officers, PSCs, filings
     accounts.py   figures from filed accounts (iXBRL): turnover, net assets, employees...
     capital.py    share capital filings (allotments = funding signal) and charges (lenders)
-    ownership.py  corporate owners traced up to the ultimate parent
+    ownership.py  corporate owners traced up as far as the UK register goes
     related.py    other companies sharing current officers
     risk.py       flags computed from all of the above
     details.py    runs the steps above and fills the profile

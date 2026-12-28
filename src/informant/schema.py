@@ -273,6 +273,14 @@ class ParentAccounts(BaseModel):
     document_url: str | None = None
 
 
+class GroupParent(BaseModel):
+    """A parent whose group accounts include the company, as its accounts notes name it."""
+
+    name: str
+    registered_office: str | None = None  # or just the country, whichever the note gives
+    copies_from: str | None = None  # where its group accounts can be obtained
+
+
 class Financials(Sourced):
     """Figures from filed accounts, newest period first. Apart from `parent_accounts`,
     everything here is the company's own."""
@@ -282,6 +290,9 @@ class Financials(Sourced):
     principal_activities: str | None = None  # as stated in the accounts
     auditor: str | None = None
     ultimate_controlling_party: str | None = None  # as stated in the accounts
+    # Also as stated in the accounts: who draws up the group accounts that include the company.
+    smallest_group_parent: GroupParent | None = None
+    largest_group_parent: GroupParent | None = None
     document_url: str | None = None  # the document the PDF figures came from
     notes: list[str] = Field(default_factory=list)  # e.g. accounts filed as PDF only
     drivers: list[Driver] = Field(default_factory=list)  # newest year first
@@ -352,7 +363,13 @@ class ParentCompany(BaseModel):
     country_registered: str | None = None
     status: str | None = None
     notified_on: date | None = None
-    is_ultimate: bool = False  # top of the chain as far as the UK register shows
+    is_ultimate: bool = False  # the UK register shows nothing further up (see uk_trail_ends)
+
+    @property
+    def uk_trail_ends(self) -> bool:
+        """No UK register entry to follow, so who owns this parent is unknown (usually it
+        is registered abroad). It is not known to be the top of the chain."""
+        return self.is_ultimate and self.company_number is None
 
 
 class Controller(BaseModel):
