@@ -139,6 +139,15 @@ engines agree (the second engine needs `uv sync --extra scan`, and re-reads only
 behind a doubtful figure). Where the next year's accounts restate a figure, theirs is used and
 a note says so.
 
+Where the group's figures sit beside the parent company's (or a charity's), the group's are read:
+
+- **Two pages side by side on one sideways page**: the page is cut at its blank middle margin and
+  each half is read on its own. In group accounts a half headed "Company" or "Charity" is never
+  used. If both halves hold the same statement and neither heading says whose it is, the figures
+  are never marked verified.
+- **One table with the same two years twice**: the pair headed "Group" is read, on either side.
+  Without headings that settle it, the left pair is shown, unverified.
+
 **2. The newest accounts, by an LLM** (`accounts_pdf`): principal activities, employees,
 auditor, ultimate controlling party, the parents whose group accounts include the company
 (`smallest_group_parent`, `largest_group_parent`), substantial shareholders, and any figure

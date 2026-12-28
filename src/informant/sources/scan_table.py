@@ -13,6 +13,7 @@ import re
 from dataclasses import dataclass, field
 
 from .scan_ocr import Word, lines_of
+from .scan_spread import group_pair, repeats_a_pair
 from .scan_totals import adjusted_columns, total_columns
 
 # --- numbers ---------------------------------------------------------------------------------
@@ -238,6 +239,20 @@ def parse_table(words: list[Word], page_width: float, page_height: float) -> Tab
             right_aligned = True
         else:
             anchors = [(x, g) for (x, _), g in zip(headers, groups, strict=True)]
+            years = [year for _, year in headers]
+            if repeats_a_pair(years):
+                # Group and company columns. The leftmost pair is read unless the headings
+                # put the group on the right; when they say neither, nothing is certain.
+                xs = [x for x, _ in headers]
+                which = group_pair(lines, xs, header_y)
+                if which is None:
+                    unsure = True
+                elif which == 1:
+                    cut = (xs[1] + xs[2]) / 2
+                    anchors = anchors[2:]
+                    lines = [kept for line in lines if (kept := [
+                        w for w in line if not (parse_number(w.text) or DASH.match(w.text))
+                        or not xs[0] - (cut - xs[1]) < (w.x0 + w.x1) / 2 < cut])]
     else:
         cols = columns_from_numbers(words, page_width)
         if not cols:
