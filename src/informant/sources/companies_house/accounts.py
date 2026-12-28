@@ -27,6 +27,7 @@ from bs4 import BeautifulSoup
 from ...schema import PERIOD_FIGURES, FinancialPeriod, Financials, ParentAccounts, ScannedFiling
 from ..donations import political_statement
 from ..esef import MAX_ZIP_BYTES, ZIP, EsefError, page_texts, report_xhtml
+from ..group_note import VERSION as NOTE_VERSION
 from ..group_note import group_note
 from .client import CompaniesHouseClient, CompaniesHouseError
 from .mapping import filing_document_url, source
@@ -264,7 +265,7 @@ def _read_document(client: CompaniesHouseClient, meta_url: str, latest: bool) ->
             held.update(format="zip", periods=parse_ixbrl(document),
                         political=political_statement("\n".join(page_texts(document))))
     if latest:
-        held["group_note"] = note
+        held.update(group_note=note, group_note_version=NOTE_VERSION)
     return held
 
 
@@ -289,8 +290,9 @@ def fetch_financials(client: CompaniesHouseClient, number: str, cache=None,
         cached = cache.get(meta_url) if cache is not None else None
         if cached is not None and "political" not in cached:
             cached = None  # cached before statements were read: read the document once more
-        if cached is not None and item is latest and "group_note" not in cached:
-            cached = None  # likewise for the group accounts note
+        if cached is not None and item is latest and (
+                "group_note" not in cached or cached.get("group_note_version") != NOTE_VERSION):
+            cached = None  # likewise for the group accounts note, or an older way of finding it
         if cached is not None and not cached.get("periods") and "format" not in cached:
             cached = None  # cached before ZIP filings were read: it may be one
         if cached is None:

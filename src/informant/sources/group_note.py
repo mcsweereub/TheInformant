@@ -11,12 +11,19 @@ import re
 from bs4 import BeautifulSoup
 from bs4.element import PreformattedString
 
+# Raise when PATTERN or the passages change, so cached accounts are read again.
+VERSION = 2
 # Also how the scanned-accounts reader finds the page with this note.
 PATTERN = re.compile(
-    r"\b(smallest|largest)\b[^.]{0,60}?\b(group|undertakings?)\b|"
+    # Not the impairment policy's "smallest identifiable group of assets".
+    r"\b(smallest|largest)\b(?!\s+identifiable)[^.]{0,60}?\b(group|undertakings?)\b|"
     r"\b(group|consolidated)\s+(financial\s+statements|accounts)\b[^.]{0,120}?"
     r"\b(drawn\s+up|obtained|available|include[sd]?)\b|"
     r"\b(included|consolidated)\s+(with)?in\s+the\s+(group|consolidated)\s+"
+    r"(financial\s+statements|accounts)\b|"
+    # "consolidated into the financial statements of X", with no "group" before them.
+    r"\b(included|consolidated)\s+((with)?in|into)\s+the\s+(financial\s+statements|accounts)\s+of\b|"
+    r"\bparent\b[^.]{0,80}?\bprepare[sd]\s+(the\s+)?(consolidated|group)\s+"
     r"(financial\s+statements|accounts)\b", re.I)
 _SMALLEST_LARGEST = re.compile(r"\b(smallest|largest)\b", re.I)
 # Room around a match for the parent's name before it and the addresses after it.
