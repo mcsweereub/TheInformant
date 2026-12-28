@@ -209,7 +209,7 @@ _APOSTROPHE = r"\s*['’‘`´]?\s*"
 # independent auditors". Nothing else may follow: "...report on page 90" is a cross-reference.
 _AUDIT_HEADING = re.compile(
     rf"(independent\s+auditor{_APOSTROPHE}s?{_APOSTROPHE}report|report\s+of\s+the\s+independent\s+auditors?)"
-    r"(\s+to\s+(the\s+)?(members?|shareholders?)\b.*|\s*\(continued\))?", re.I)
+    r"(\s+to(\s+the)?(\s+(members?|shareholders?)\b.*)?|\s*\(continued\))?", re.I)  # "to the" may wrap
 # What an auditor's report says on its first page: tells it from a list of sections.
 _AUDIT_BODY = re.compile(r"\bwe\s+have\s+audited\b|\bin\s+our\s+opinion\b|\bbasis\s+for\s+(our\s+)?opinion\b", re.I)
 _STRATEGIC_HEADING = re.compile(
@@ -217,7 +217,8 @@ _STRATEGIC_HEADING = re.compile(
 _NEXT_SECTION_HEADING = re.compile(
     rf"(directors{_APOSTROPHE}report(\s+for\s+the\s+.*)?|(corporate\s+)?governance(\s+report)?)", re.I)
 _NOTE_HEADING = re.compile(
-    r"((analysis\s+of\s+)?(group\s+)?(turnover|revenue)(\s+(and|&)\s+segment(al)?\s+\w+)?|"
+    r"((analysis\s+of\s+)?(group\s+)?(turnover|revenue)(\s+(and|&)\s+(segment(al)?\s+\w+|"
+    r"(operating\s+)?(profit|loss)\b.*))?|"
     r"(turnover|revenue)\s+from\s+contracts\s+with\s+customers|disaggregation\s+of\s+revenue|"
     r"segment(al)?\s+(analysis|information|reporting)|(operating|business)\s+segments)"
     r"(\s*\(continued\))?", re.I)
@@ -225,7 +226,11 @@ _APPROVAL = re.compile(r"approved\b.{0,60}?\bby\s+(the\s+)?(board|directors)\b",
 _SIGNED = re.compile(r"signed\b.{0,40}?\bon\s+(its|their|the\s+board[^\n]{0,10}?)\s*behalf|by\s+order\s+of\s+the\s+board",
                      re.I | re.S)
 _AMOUNT = re.compile(r"\d{1,3}(,\d{3})+|\b\d+\.\d\b")
-_NOT_DISCLOSED = re.compile(r"seriously\s+prejudicial", re.I)
+# A note with no table that still answers the question: one business, one market, or won't say.
+_NOT_SPLIT = re.compile(
+    r"seriously\s+prejudicial|not\s+been\s+disclosed|(one|single)\s+((class\s+of\s+)?business|segment|activity|"
+    r"class)|(whole|all)\s+of\s+the\s+(company's\s+)?turnover|all\s+(the\s+)?(turnover|revenue)\s+(arose|arises|is)",
+    re.I)
 
 
 def _heading_at(text: str, pattern: re.Pattern[str]) -> int | None:
@@ -240,11 +245,13 @@ def _heading_at(text: str, pattern: re.Pattern[str]) -> int | None:
 
 def _is_contents(text: str) -> bool:
     lines = [line.strip().lower() for line in text.splitlines() if line.strip()]
-    return any(line in ("contents", "table of contents") for line in lines[:8]) or _looks_like_contents(text)
+    return any(line in ("contents", "table of contents", "index") for line in lines[:8])
 
 
 def _auditor_page(texts: list[str]) -> int | None:
     for i, text in enumerate(texts):
+        # No "lists many statements, so it's a contents page" test here: the auditor's opinion
+        # names every statement too. The body test below is what rules contents pages out.
         if _is_contents(text) or _heading_at(text, _AUDIT_HEADING) is None:
             continue
         # The body may start overleaf when the heading has a page to itself.
@@ -255,7 +262,7 @@ def _auditor_page(texts: list[str]) -> int | None:
 
 def _statement_page(texts: list[str]) -> int | None:
     for i, text in enumerate(texts):
-        if _is_contents(text) or _figures(text) < 15:
+        if _is_contents(text) or _looks_like_contents(text) or _figures(text) < 15:
             continue
         if any(_title_hit(text, TOPICS[t][0]) for t in ("income_statement", "balance_sheet")):
             return i
@@ -271,10 +278,11 @@ def _strategic_report_span(texts: list[str], end: int) -> tuple[int, int] | None
     for i in range(start, end):
         if _APPROVAL.search(texts[i]) and _SIGNED.search(texts[i]):
             return start, i + 1
+        # A new section starts at the top of a page. "Governance" lower down, or under a
+        # "Strategic report" running header, is a subheading inside the report.
         at = _heading_at(texts[i], _NEXT_SECTION_HEADING) if i > start else None
-        if at is not None and not _is_contents(texts[i]):
-            # Lower down the page, the strategic report's last lines sit above the heading.
-            return start, i + 1 if at > 5 else i
+        if at is not None and at < 6 and _heading_at(texts[i], _STRATEGIC_HEADING) is None:
+            return start, i
     return start, end
 
 
@@ -287,8 +295,11 @@ def _note_pages(texts: list[str], after: int) -> list[int]:
         at = _heading_at(texts[i], _NOTE_HEADING)
         if at is None or _is_contents(texts[i]):
             continue
+        top = "\n".join(lines[:8])
+        if any(_title_hit(top, TOPICS[t][0]) for t in ("income_statement", "balance_sheet")):
+            continue  # "Turnover" as a line of the statement itself
         below = lines[at + 1:at + 25]
-        if sum(1 for line in below if _AMOUNT.search(line)) < 2 and not _NOT_DISCLOSED.search(" ".join(below)):
+        if sum(1 for line in below if _AMOUNT.search(line)) < 2 and not _NOT_SPLIT.search(" ".join(below)):
             continue
         found.append(i)
         if at > len(lines) * 2 / 3 and i + 1 < len(texts):

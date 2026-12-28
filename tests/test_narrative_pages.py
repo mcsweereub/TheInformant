@@ -93,3 +93,27 @@ def test_note_heading_near_the_foot_takes_the_next_page():
     foot = "\n".join(["Some policy text."] * 8) + "\n5 Segmental analysis\nUK 1,000 900\nEurope 2,000 1,800"
     pages, _ = narrative_pages([STRATEGIC, AUDIT, STATEMENT, foot, "Asia 3,000 2,700"])
     assert numbers(pages, "turnover_note") == [4, 5]
+
+
+def test_auditors_report_naming_every_statement_is_still_found():
+    opinion = ("Independent auditor's report to the\nmembers of Example Widgets Limited\nOpinion\n"
+               "We have audited the balance sheet, profit and loss account, statement of cash flows,\n"
+               "statement of comprehensive income and notes, and read the strategic report.")
+    pages, notes = narrative_pages([STRATEGIC, DIRECTORS, opinion, STATEMENT])
+    assert numbers(pages) == [1, 2]
+    assert notes == []
+
+
+def test_governance_subheading_inside_a_long_strategic_report_does_not_end_it():
+    climate = "Example Widgets\nStrategic report (continued)\nGovernance\nThe board reviews climate risk."
+    lower = "\n".join(["We plan ahead."] * 8) + "\nGovernance\nA committee meets."
+    texts = [COVER, STRATEGIC, climate, lower, FILLER, DIRECTORS, *[FILLER] * 40, AUDIT]
+    pages, _ = narrative_pages(texts)
+    assert numbers(pages) == [2, 3, 4, 5]
+
+
+def test_turnover_note_without_a_table_counts_but_the_statement_line_does_not():
+    statement = STATEMENT.replace("Line 0", "Turnover\nLine 0")
+    one_market = "4. Analysis of turnover\nAll turnover arose within the United Kingdom."
+    pages, _ = narrative_pages([STRATEGIC, AUDIT, statement, one_market])
+    assert numbers(pages, "turnover_note") == [4]
