@@ -109,7 +109,7 @@ All of this is exact registry data: no LLM, no scraping, about 4 seconds per com
 ## Scanned accounts
 
 Large companies file accounts that Companies House keeps only as scanned pages. Two steps read
-them, and `--no-pdf-accounts` skips both.
+them (a third, below, reads why results changed), and `--no-pdf-accounts` skips them all.
 
 **1. Every scanned filing, by OCR and table rules** (`accounts_scan`; needs Tesseract, no LLM).
 Up to 10 filings are read, giving about 11 years of turnover, operating profit, profit before
@@ -130,6 +130,17 @@ website, investor or corporate site, sitemap or Wikipedia references, accepted o
 the company and the exact year-end date), or else from an OCR of the filed scan. The LLM copies
 figures as printed; code converts the units and drops any figure that isn't on the pages. It can
 still take the wrong row or column, so **its figures are always unverified**.
+
+**3. Why results changed, in the company's words** (`accounts_reasons`; needs Claude). For every
+PDF-only filing, the pages before the auditor's report and the turnover or segment note are read
+with their text kept page by page, and Claude is asked once per filing for each change the company
+explains. Code keeps a reason only if its quote is on a page (90% match, for OCR slips), takes the
+page number from the match, and requires every number in the reason to be in the quote and on the
+page. A reason attaches to a figure in the table only if the company's measure is that figure:
+"adjusted", "like-for-like" or one division's profit is shown under the company's own name. A year
+with nothing says "the accounts give no reason". Results are in `financials.drivers` and
+`financials.accounts_read`, and each filing is read once and cached. The first lookup makes up to
+ten calls on your plan; `INFORMANT_REASONS=off` turns this step off.
 
 **Unverified figures** are listed by name in each period's `unverified` list, and shown with `?`
 in the terminal. They may be wrong, so nothing acts on them: they raise no risk warnings, are
@@ -573,7 +584,8 @@ informant --env-file C:/path/informant.env lookup ...   # use a different settin
 **Progress.** With `--progress`, each step writes one JSON line to stderr:
 `{"event": "progress", "stage": "crawl", "status": "done", "message": "5 pages read", "data": {...}, "ts": "..."}`.
 Stages, in order: `resolve`, `companies_house`, `registry_details`, `wikipedia`,
-`website_discovery`, `crawl`, `extract`, `llm`, `accounts_scan`, `accounts_pdf`, `news`, `save`. Status is `started`, `done`,
+`website_discovery`, `crawl`, `extract`, `llm`, `accounts_scan`, `accounts_pdf`, `accounts_reasons`,
+`news`, `save`. Status is `started`, `done`,
 `skipped` or `failed`. `registry_details` also sends `progress` events naming each
 step ("Reading filed accounts", "Tracing ownership"...).
 During staged extraction, the `llm` stage also sends `progress` events with

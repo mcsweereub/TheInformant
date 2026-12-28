@@ -44,6 +44,7 @@ MAX_CANDIDATES = 3  # annual-report PDFs downloaded and checked per company
 MAX_HOPS = 6  # annual-report, investor and corporate pages followed to find the PDF
 QUICK_OCR_WIDTH = 1200  # pixels: enough to find headings
 FULL_OCR_WIDTH = 2000  # pixels: for the pages whose figures are read
+NATIVE_OCR_WIDTH = 100_000  # wider than any scan, so never shrunk: for text that will be quoted
 
 _PDF_LINK = re.compile(r"\.pdf(\?|#|$)", re.I)
 _REPORT_WORDS = re.compile(
@@ -200,8 +201,8 @@ def select_pages(texts: list[str], *, figure_pages: int = 6, other_pages: int = 
 # Cutting out the strategic report exactly is fragile (numbered sections inside it, missing from
 # the contents list, odd section names), so take every page before the auditor's report, plus the
 # turnover or segment note. Only a long glossy report is cut finer: to the strategic report, plus
-# the chairman's, chief executive's and financial reviews wherever they are. Not yet used by the
-# lookup.
+# the chairman's, chief executive's and financial reviews wherever they are. Used by
+# sources/reasons.py.
 
 LONG_FRONT = 40  # pages: above this, cut down
 MAX_NOTE_PAGES = 4
@@ -214,7 +215,7 @@ _APOSTROPHE = r"\s*['’‘`´]?\s*"
 _AUDIT_HEADING = re.compile(
     rf"([\w&]+(\s+[\w&]+){{0,2}}\s+llp{_APOSTROPHE}s?\s+)?"  # "KPMG LLP's Independent ..."
     rf"(independent\s+auditor{_APOSTROPHE}s?{_APOSTROPHE}report|report\s+of\s+the\s+independent\s+auditors?)"
-    r"(\s+to(\s+the)?(\s+(members?|shareholders?)\b.*)?|\s*\(continued\))?", re.I)  # "to the" may wrap
+    r"(\s+to(\s+the)?(\s+(members?|shareholders?|trustees?)\b.*)?|\s*\(continued\))?", re.I)  # "to the" may wrap
 # What an auditor's report says on its first page: tells it from a list of sections.
 _AUDIT_BODY = re.compile(r"\bwe\s+have\s+audited\b|\bin\s+our\s+opinion\b|\bbasis\s+for\s+(our\s+)?opinion\b", re.I)
 _STRATEGIC_HEADING = re.compile(
@@ -284,6 +285,9 @@ def _auditor_page(texts: list[str]) -> int | None:
         # The body may start overleaf when the heading has a page to itself.
         if _AUDIT_BODY.search(" ".join(texts[i:i + 2])):
             return i
+        # OCR can lose the heading of the first page and read it only on the continuation.
+        if i and _AUDIT_BODY.search(texts[i - 1]):
+            return i - 1
     return None
 
 
@@ -625,6 +629,40 @@ def ocr_document(data: bytes, *, cache=None, cache_key: str = "", workers: int |
     for p in chosen:
         p.text = sharp.get(str(p.number)) or p.text
     return quick, chosen
+
+
+def narrative_document(data: bytes, *, cache=None, cache_key: str = "", workers: int | None = None,
+                       progress=None) -> tuple[list[PdfPage], list[str], str]:
+    """The narrative pages of one filed PDF with their text page by page: (pages, notes,
+    "text" or "ocr"). A scan gets a quick pass to choose pages, then each is read at the
+    scan's full resolution, because quotes are checked against this text."""
+    texts = pdf_page_texts(data)
+    if has_text_layer(texts):
+        pages, notes = narrative_pages(texts)
+        return pages, notes, "text"
+    if tesseract_path() is None:
+        return [], ["the filed accounts are a scanned image and Tesseract (OCR) isn't installed"], "ocr"
+    import pytesseract
+
+    pytesseract.pytesseract.tesseract_cmd = tesseract_path()
+    images = _page_images(data)
+    workers = workers or max(2, min(12, (os.cpu_count() or 4) - 1))
+    quick = (cache.get(cache_key + "#quick") or {}).get("pages") if cache is not None else None
+    if quick is None or len(quick) != len(images):
+        if progress:
+            progress(f"Reading {len(images)} scanned pages (quick pass)")
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            quick = list(pool.map(lambda im: _ocr(im, QUICK_OCR_WIDTH), images))
+        if cache is not None:
+            cache.put(cache_key + "#quick", {"pages": quick})
+    pages, notes = narrative_pages(quick)
+    if progress:
+        progress(f"Reading {len(pages)} narrative pages at full detail")
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        sharp = list(pool.map(lambda p: _ocr(images[p.number - 1], NATIVE_OCR_WIDTH), pages))
+    for page, text in zip(pages, sharp, strict=True):
+        page.text = text or page.text
+    return pages, notes, "ocr"
 
 
 # --- putting it together ----------------------------------------------------------------------

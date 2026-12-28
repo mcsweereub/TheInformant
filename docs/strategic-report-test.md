@@ -1,7 +1,7 @@
 # The "front part" rule, tried on real scanned accounts
 
-Tested 28 December 2026. Code: `narrative_pages` in `src/informant/sources/accounts_pdf.py` (not yet used by
-the lookup). Script: `scripts/narrative_test.py`.
+Tested 28 December 2026. Code: `narrative_pages` in `src/informant/sources/accounts_pdf.py` (used by the
+lookup since; see the last section). Script: `scripts/narrative_test.py`.
 
 ## Verdict
 
@@ -172,3 +172,24 @@ First set: 00178711, 00519500, 00543821, 00675216, 01107406, 01261512, 01402643,
 
 Long listed reports: development set 00233462, 00241882, 00502851, 01709784, 02128710, 04256886, 04457314,
 08885072, 09002747; unseen set 01818486, 03853545, 04551498, 04708277.
+
+## Used by the lookup: first real run (28 December 2026)
+
+`sources/reasons.py` now sends these pages to Claude, one call per PDF filing.
+
+Run with `scripts/reasons_try.py` on two scanned filings each of two companies (model
+`claude-opus-5-6`):
+
+| Company | Pages sent | Records kept | Time, both filings |
+|---|---|---|---|
+| Premier Farnell (00876412), holding company | 11 and 11 | none: it reports the loss and profit and never says why | 76 s |
+| Transforming Lives for Good (03690871), charity | 23 and 21 | 3 for 2025, 5 for 2024 | 86 s |
+
+Found on the way, both fixed with tests: an auditor's report addressed "to the Trustees" was not
+recognised, and OCR lost the heading on the auditor's first page. Both had sent the whole document.
+
+Still open:
+
+- **Two-column pages** can be read across the columns, so a true quote fails the check. One record
+  was lost this way on one run (the charity's chair's statement).
+- Some records explain a budget or a financial position, not a change in a figure.

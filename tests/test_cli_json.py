@@ -174,4 +174,5 @@ def test_research_company_as_library(workdir):
     result = research_company(NUMBER, web=False, progress=events.append)
     assert result.profile.identity.company_number == NUMBER
     assert events[0].stage == "resolve"
-    assert [e.stage for e in events[-6:]] == ["llm", "domain", "accounts_scan", "accounts_pdf", "customers", "news"]  # all skipped
+    assert [e.stage for e in events[-7:]] == ["llm", "domain", "accounts_scan", "accounts_pdf",
+                                              "accounts_reasons", "customers", "news"]  # all skipped

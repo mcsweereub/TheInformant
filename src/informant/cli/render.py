@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from rich.markup import escape
 from rich.table import Table
 
 from ..schema import CompanyProfile
@@ -21,6 +22,41 @@ def _money(value: float | None) -> str:
     if v >= 1_000:
         return f"{sign}£{v / 1_000:.0f}k"
     return f"{sign}£{v:.0f}"
+
+
+def _print_reasons(profile: CompanyProfile) -> None:
+    """The company's own reasons, year by year. All of this text comes from a document, so
+    none of it is treated as terminal markup."""
+    fin = profile.financials
+    years = sorted({r.period_end for r in fin.accounts_read} | {d.period_end for d in fin.drivers},
+                   reverse=True)
+    if not years:
+        return
+
+    def say(line: str) -> None:
+        out.print(line, highlight=False, markup=False)
+
+    say("Why results changed, in the company's words:")
+    labels = dict(HEADLINE[profile.sector])
+    for year in years:
+        reasons = [d for d in fin.drivers if d.period_end == year]
+        if not reasons:
+            lost = any(r.period_end == year and r.dropped for r in fin.accounts_read)
+            say(f"  {year}: the accounts give no reason" + (" that could be checked" if lost else ""))
+            continue
+        say(f"  {year}")
+        for d in reasons:
+            if d.metrics:
+                name = labels.get(d.metrics[0], d.metrics[0].replace("_", " ").capitalize())
+            else:
+                name = f'"{d.measure}" (the company\'s own measure)'
+            figures = f" {d.from_value or '?'} -> {d.to_value or '?'}" if d.from_value or d.to_value else ""
+            flag = "; bad news put down to outside causes only" \
+                if d.direction == "down" and d.cause == "outside" else ""
+            direction = "" if d.direction == "context" else f" {d.direction}"
+            say(f"    {name}{direction}{figures}: {d.explanation} [{d.cause}{flag}]")
+            for c in d.citations:
+                say(f'      p.{c.page}: "{c.quote}"')
 
 
 def _print_registry(profile: CompanyProfile) -> None:
@@ -51,8 +87,9 @@ def _print_registry(profile: CompanyProfile) -> None:
                          ("Ultimate controlling party", fin.ultimate_controlling_party)):
         if value:
             out.print(f"{label}: {value}", highlight=False)
+    _print_reasons(profile)
     for note in fin.notes:
-        out.print(f"  [dim]accounts: {note}[/dim]")
+        out.print(f"  [dim]accounts: {escape(note)}[/dim]", highlight=False)
 
     if own.parents:
         chain = " -> ".join(p.name + (" (top of chain)" if p.is_ultimate else "")
