@@ -18,7 +18,7 @@ from typing import Literal, NamedTuple
 
 from pydantic import BaseModel, Field, PrivateAttr
 
-SCHEMA_VERSION = "0.19.0"
+SCHEMA_VERSION = "0.20.0"
 
 SourceName = Literal[
     "companies_house",
@@ -28,6 +28,7 @@ SourceName = Literal[
     "llm_extraction",
     "gleif",
     "contracts_finder",
+    "find_a_tender",
     "dns",
     "certificates",
     "wayback",
@@ -633,11 +634,12 @@ class LegalEntity(Sourced):
 
 
 class PublicContract(Sourced):
-    """A UK public-sector contract awarded to the company (Contracts Finder)."""
+    """A UK public-sector contract awarded to the company (Contracts Finder, Find a Tender)."""
 
     title: str
     buyer: str | None = None  # the public body
     value: float | None = None  # awarded value in GBP
+    value_includes_vat: bool = False  # only a VAT-inclusive figure was published
     awarded_on: date | None = None
     start: date | None = None
     end: date | None = None
@@ -647,6 +649,9 @@ class PublicContract(Sourced):
     # value is the whole award's, not this company's share.
     suppliers: int = 1
     url: str | None = None
+    # Find a Tender's stable id for the award (ocid/award id): its notice link changes as
+    # later notices are published.
+    reference: str | None = None
 
 
 class PublicContracts(Sourced):

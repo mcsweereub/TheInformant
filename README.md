@@ -287,7 +287,7 @@ Free, official sources, none of which needs a key. Each one can be left out with
 | `--skip`    | Section            | What it adds |
 |-------------|--------------------|--------------|
 | `gleif`     | `lei`              | The company's Legal Entity Identifier record from GLEIF: parent companies as the company itself reports them (often a foreign parent the UK register doesn't show), subsidiaries with LEIs, securities issued (ISINs), and why no parent is reported (for example `NATURAL_PERSONS`: owned by people, who aren't named). Found by company number, else an exact UK legal name. |
-| `contracts` | `public_contracts` | UK public-sector contracts awarded to the company (Contracts Finder, since 2015): buyer, title, value and dates. An award counts only if the company is one of the named suppliers. Framework awards name many suppliers and show the whole framework's value, so only awards won alone count towards `sole_supplier_value`. |
+| `contracts` | `public_contracts` | UK public-sector contracts awarded to the company, from Contracts Finder (since 2015) and Find a Tender (see [Public contracts](#public-contracts)): buyer, title, value and dates. |
 | `donations` | `political_donations` | Donations the company made to UK parties, referendum campaigners and politicians (the Electoral Commission's register, above the reporting threshold): recipient, amount, date, cash or in kind, with totals per recipient. The current and previous names are searched, and a donation counts only if the donor's company number is the company's (or, filed without a number, the exact name). Recipients are named, including politicians (public figures; `to_individual` marks them); individual donors are never read. Other UK companies in the group (parents from the ownership chain and the LEI record, subsidiaries with LEIs) are searched on their own company numbers and listed separately in `group`. `accounts_statement` quotes what the latest accounts say about political donations (directors' report), from the iXBRL filing, the annual report or the OCR text. |
 | `jobs`      | `hiring`           | Open roles from the company's public job board (Greenhouse, Lever, Workable, Ashby, SmartRecruiters, Recruitee), counted by department and location. The board is found from the site's links; without one, the brand name is tried on Greenhouse and Workable, and accepted only if the board names the same employer and has open roles. Titles, teams and places only: no people. |
 | `feeds`     | `website.posts`, `website.shop` | The site's own WordPress posts (`/wp-json`) or Shopify catalogue (`/products.json`), through the crawler, so robots.txt applies. |
@@ -297,6 +297,34 @@ Open roles, contract awards and posts also go to the LLM with the other material
 Analytics and tag IDs found in the pages (`website.analytics_ids`) link companies in
 `index.json`: `shares_analytics_with` names saved companies whose sites carry the same
 ID, which usually means the same organisation runs both.
+
+## Public contracts
+
+Two sources, both free with no key, listed together in `public_contracts`:
+
+- **Contracts Finder**, searched live.
+- **Find a Tender**, where most awards made since 24 February 2025 are published. Its API
+  can't be searched by supplier, so the whole dataset is kept locally.
+
+**The download.** The first lookup downloads about **134 MB** (the 2025 and 2026 files, as of
+December 2026), and again whenever the copy is over a week old. It grows by roughly 90 MB a
+year. Downloading and indexing took under a minute on a fast connection and leaves a 75 MB
+SQLite database in `.informant_data/` (or `INFORMANT_DATA_DIR`); the downloaded files are then
+deleted. If a refresh fails, the older copy is used and a note says so. `--skip contracts`
+avoids both sources and the download. The bulk files are the
+[Open Contracting Partnership's](https://data.open-contracting.org/en/publication/41) copy of
+Find a Tender (Open Government Licence v3.0).
+
+**Matching.** An award counts only if the company is one of the named suppliers. On Find a
+Tender a supplier matches by Companies House number; where the notice gives no valid number,
+by name without the legal suffix. A name match with a different number is a different company.
+An award on both sources is listed once when buyer, title and award date all agree, so one
+whose buyer is written differently on the two sites appears twice.
+
+**Values.** Framework awards name many suppliers and show the whole framework's value, so only
+awards won alone count towards `sole_supplier_value`. Even then a value is often a ceiling,
+not money paid. `value_includes_vat` marks the Find a Tender awards that only publish a figure
+including VAT. Notice links open in a browser; the program never fetches them.
 
 ## Property (HM Land Registry)
 
@@ -487,7 +515,7 @@ always present (empty when not yet populated), and every section carries
 | customers        | LLM + Companies House  | done    |
 | hiring           | public job boards (ATS)| done    |
 | lei              | GLEIF                  | done    |
-| public_contracts | Contracts Finder       | done    |
+| public_contracts | Contracts Finder, Find a Tender | done |
 | political_donations | Electoral Commission | done   |
 | domain           | DNS, cert logs, Wayback| done    |
 | property         | HM Land Registry (CCOD)| done    |

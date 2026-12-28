@@ -317,9 +317,11 @@ def test_lookup_fills_the_public_record_sections(monkeypatch):
         notice("a", "Example Trading Ltd", 20_000, "2025-02-01T00:00:00Z")]})
     respx.get(url__startswith="https://boards-api.greenhouse.io/").respond(404)
     respx.get(url__startswith="https://apply.workable.com/").respond(404)
+    respx.get(url__startswith="https://data.open-contracting.org/").respond(503)
     monkeypatch.setenv("COMPANIES_HOUSE_API_KEY", "test-key")
     result = research_company(NUMBER, web=False, llm=False, skip=["domain"])
     p = result.profile
     assert p.public_contracts.found == 1 and p.public_contracts.items[0].buyer == "Home Office"
+    assert "Find a Tender data could not be downloaded" in p.public_contracts.notes[-1]
     assert p.lei.notes and p.hiring.notes == ["no public job board found"]
     assert p.domain.name is None  # skipped

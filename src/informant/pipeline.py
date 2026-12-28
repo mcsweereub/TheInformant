@@ -77,7 +77,8 @@ from .sources.wikipedia import fetch_wikipedia
 REGISTRY_DEPTHS = ("full", "basic")
 # Public-data sources that can be skipped (--skip / INFORMANT_SKIP, comma-separated):
 #   gleif      Legal Entity Identifier record: parents, subsidiaries, securities
-#   contracts  UK public-sector contracts awarded to the company (Contracts Finder)
+#   contracts  UK public-sector contracts awarded to the company (Contracts Finder,
+#              Find a Tender)
 #   jobs       open roles from its job board (Greenhouse, Lever, Workable...)
 #   feeds      the site's WordPress posts / Shopify catalogue
 #   domain     DNS records, certificate logs and the Wayback Machine
