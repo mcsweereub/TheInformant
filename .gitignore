@@ -7,3 +7,6 @@ output/
 .informant_cache/
 CLAUDE.md
 .informant_data/
+
+# scanned filings downloaded to test the narrative page rule
+bench-data/
