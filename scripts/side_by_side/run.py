@@ -87,10 +87,9 @@ class Memory:
 
 
 def companies(sample: Path) -> list[dict]:
-    out = []
-    for name in ("sample.json", "holdout.json"):
-        out += json.loads((sample / name).read_text(encoding="utf-8"))["accepted"]
-    return out
+    """The research sample's companies, or those in one list file (fresh.json)."""
+    files = [sample] if sample.is_file() else [sample / "sample.json", sample / "holdout.json"]
+    return [c for f in files for c in json.loads(f.read_text(encoding="utf-8"))["accepted"]]
 
 
 def main() -> None:

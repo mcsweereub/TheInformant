@@ -157,7 +157,12 @@ def test_a_repeated_pair_of_years_with_no_telling_heading_is_unsure(headings):
     assert net_assets(four_columns(*headings)) == {"cur": ("2,003", True), "prior": ("1,903", True)}
 
 
-def test_a_title_naming_both_does_not_decide():
-    words = four_columns(("Group", 1350), ("Company", 2050))
-    words += [w("Company", 500, 40, 200), w("Consolidated", 250, 40, 200)]  # left of the columns
-    assert net_assets(words)["cur"] == ("2,003", False)
+def test_a_long_title_naming_the_company_does_not_decide():
+    words = four_columns()
+    words += [w("Company", 1300, 40, 200), w("Balance", 1550, 40, 200), w("Sheet", 1800, 40, 200)]
+    assert net_assets(words)["cur"] == ("2,003", True)
+
+
+def test_the_plain_half_beside_the_groups_is_not_a_second_choice():
+    texts = [page("Group Balance Sheet"), page("Balance Sheet")]
+    assert choose(texts, units=[(3, 0), (3, 1)])["bs"] == [[3, 0, False]]

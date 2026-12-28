@@ -246,17 +246,20 @@ def choose(texts: list[str], sector: str | None = None,
             if not h or re.search(r"notes? to|contents|continued", h, re.I):
                 continue
             number, side = units[i]
-            if side is not None and owner(h) == "company" and group_accounts:
-                continue
+            whose = beside = None
+            if side is not None:
+                whose = owner(h)
+                # the other half's heading, if it holds the same statement
+                beside = next((found[j] for j, u in enumerate(units) if u == (number, 1 - side)), None)
+                # Never the company's in group accounts, nor the plain half next to the group's.
+                if (whose == "company" and group_accounts) or (whose is None and beside and owner(beside) == "group"):
+                    continue
             figures = len(_NUMBER.findall(t))
             if figures < 12:
                 continue
             ref: PageRef = number
             if side is not None:
-                unsure = owner(h) is None and any(
-                    u == (number, 1 - side) and found[j] and owner(found[j]) is None
-                    for j, u in enumerate(units))
-                ref = [number, side, unsure]
+                ref = [number, side, whose is None and beside is not None and owner(beside) is None]
             scored.append((not restatement_note(h, t), 1 if must[topic].search(t) else 0,
                            2 if _GROUP.search(h) else 1, figures, i, ref))
         scored.sort(key=lambda s: s[:5], reverse=True)

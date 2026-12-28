@@ -19,6 +19,9 @@ _COMPANY = re.compile(r"\b(company|charity|parent|society|association|trust)\b",
 _TITLE = re.compile(r"balance sheet|statement|\baccount\b|\bnotes to\b|\breport\b", re.I)
 
 
+_TITLE_WORD = re.compile(r"balance|sheets?|statements?|financial|cash|and|&", re.I)
+
+
 # --- two sheets scanned as one sideways page ----------------------------------------------------
 
 
@@ -64,23 +67,27 @@ def owner(heading: str) -> str | None:
 # --- one table with a pair of year columns for each ----------------------------------------------
 
 
-def group_pair(words: list, xs: list[float], years: list[str], header_y: float) -> int | None:
+def group_pair(lines: list, xs: list[float], header_y: float) -> int | None:
     """For year headings that repeat a pair ("2025 2024 2025 2024"): which pair is the
-    group's, 0 (left) or 1 (right); None when the headings don't say. `xs` are the centres of
-    the four headings."""
-    heights = sorted(w.y1 - w.y0 for w in words)
+    group's, 0 (left) or 1 (right); None when the headings don't say. `lines` are the page's
+    words in lines, `xs` the centres of the four year headings."""
+    heights = sorted(w.y1 - w.y0 for line in lines for w in line)
     h = heights[len(heights) // 2]
     spacing = min(b - a for a, b in zip(xs, xs[1:], strict=False))
     middle = (xs[1] + xs[2]) / 2
     votes = set()
-    for w in words:
-        centre = (w.x0 + w.x1) / 2
-        if not (header_y - 6 * h <= w.yc <= header_y + 2 * h and centre > xs[0] - 0.6 * spacing):
+    for line in lines:
+        # A title ("Consolidated and Company Balance Sheets") says nothing about columns.
+        if any(_TITLE_WORD.fullmatch(w.text) for w in line):
             continue
-        who = owner(w.text)
-        if who:
-            pair = 0 if centre < middle else 1
-            votes.add(pair if who == "group" else 1 - pair)
+        for w in line:
+            centre = (w.x0 + w.x1) / 2
+            if not (header_y - 6 * h <= w.yc <= header_y + 2 * h and centre > xs[0] - 0.6 * spacing):
+                continue
+            who = owner(w.text)
+            if who:
+                pair = 0 if centre < middle else 1
+                votes.add(pair if who == "group" else 1 - pair)
     return votes.pop() if len(votes) == 1 else None
 
 

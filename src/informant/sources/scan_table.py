@@ -244,7 +244,7 @@ def parse_table(words: list[Word], page_width: float, page_height: float) -> Tab
                 # Group and company columns. The leftmost pair is read unless the headings
                 # put the group on the right; when they say neither, nothing is certain.
                 xs = [x for x, _ in headers]
-                which = group_pair(words, xs, years, header_y)
+                which = group_pair(lines, xs, header_y)
                 if which is None:
                     unsure = True
                 elif which == 1:
