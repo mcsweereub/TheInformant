@@ -1,7 +1,7 @@
 # The "front part" rule, tried on real scanned accounts
 
-Tested 28 December 2026. Code: `narrative_pages` in `src/informant/sources/accounts_pdf.py` (not yet used by
-the lookup). Script: `scripts/narrative_test.py`.
+Tested 28 December 2026. Code: `narrative_pages` in `src/informant/sources/accounts_pdf.py` (used by the
+lookup since; see the last section). Script: `scripts/narrative_test.py`.
 
 ## Verdict
 
@@ -102,3 +102,27 @@ The filings are not in git. Download each with claude-config's `research/pdf-acc
 First set: 00178711, 00519500, 00543821, 00675216, 01107406, 01261512, 01402643, 02321869, 02816429,
 04241161, 05183743, 06226963, 09263424, SC036386. Unseen set: 00233462, 00502851, 01709784, 01854213,
 03006378.
+
+## Used by the lookup: first real run (28 December 2026)
+
+`sources/reasons.py` now sends these pages to Claude, one call per PDF filing. Two gaps above are
+partly closed: long reports also keep the chairman's or chief executive's statement and the
+financial review, and a long report with no page headed "Strategic report" stops where it says the
+report was approved. Neither change has been re-run on the filings above.
+
+Run with `scripts/reasons_try.py` on two scanned filings each of two companies (model
+`claude-opus-5-6`):
+
+| Company | Pages sent | Records kept | Time, both filings |
+|---|---|---|---|
+| Premier Farnell (00876412), holding company | 11 and 11 | none: it reports the loss and profit and never says why | 76 s |
+| Transforming Lives for Good (03690871), charity | 23 and 21 | 3 for 2025, 5 for 2024 | 86 s |
+
+Found on the way, both fixed with tests: an auditor's report addressed "to the Trustees" was not
+recognised, and OCR lost the heading on the auditor's first page. Both had sent the whole document.
+
+Still open:
+
+- **Two-column pages** can be read across the columns, so a true quote fails the check. One record
+  was lost this way on one run (the charity's chair's statement).
+- Some records explain a budget or a financial position, not a change in a figure.

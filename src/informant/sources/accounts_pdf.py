@@ -211,7 +211,7 @@ _APOSTROPHE = r"\s*['’‘`´]?\s*"
 # independent auditors". Nothing else may follow: "...report on page 90" is a cross-reference.
 _AUDIT_HEADING = re.compile(
     rf"(independent\s+auditor{_APOSTROPHE}s?{_APOSTROPHE}report|report\s+of\s+the\s+independent\s+auditors?)"
-    r"(\s+to(\s+the)?(\s+(members?|shareholders?)\b.*)?|\s*\(continued\))?", re.I)  # "to the" may wrap
+    r"(\s+to(\s+the)?(\s+(members?|shareholders?|trustees?)\b.*)?|\s*\(continued\))?", re.I)  # "to the" may wrap
 # What an auditor's report says on its first page: tells it from a list of sections.
 _AUDIT_BODY = re.compile(r"\bwe\s+have\s+audited\b|\bin\s+our\s+opinion\b|\bbasis\s+for\s+(our\s+)?opinion\b", re.I)
 _STRATEGIC_HEADING = re.compile(
@@ -269,6 +269,9 @@ def _auditor_page(texts: list[str]) -> int | None:
         # The body may start overleaf when the heading has a page to itself.
         if _AUDIT_BODY.search(" ".join(texts[i:i + 2])):
             return i
+        # OCR can lose the heading of the first page and read it only on the continuation.
+        if i and _AUDIT_BODY.search(texts[i - 1]):
+            return i - 1
     return None
 
 

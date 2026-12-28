@@ -134,6 +134,19 @@ def test_a_note_number_misread_with_a_comma_is_still_found():
     assert numbers(pages, "turnover_note") == [4]
 
 
+def test_a_charitys_auditors_report_is_addressed_to_its_trustees():
+    audit = AUDIT.replace("to the members of", "to the Trustees of")
+    pages, notes = narrative_pages([COVER, STRATEGIC, audit, STATEMENT])
+    assert numbers(pages) == [1, 2] and notes == []
+
+
+def test_a_heading_lost_from_the_auditors_first_page_is_found_on_the_next():
+    opinion = "Opinion\nWe have audited the financial statements."
+    later = "Independent auditor's report to the members of Example Widgets Limited\nResponsibilities of directors"
+    pages, notes = narrative_pages([COVER, STRATEGIC, opinion, later, STATEMENT])
+    assert numbers(pages) == [1, 2] and notes == []
+
+
 def test_auditors_report_after_the_notes():
     note = "2.1 Segmental reporting\nUnited Kingdom 12,345 11,002\nEurope 2,000 1,900"
     pages, _ = narrative_pages([STRATEGIC, DIRECTORS, STATEMENT, note, AUDIT])
