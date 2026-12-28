@@ -225,8 +225,10 @@ _NEXT_SECTION_HEADING = re.compile(
 # Glossy reports print these as navigation tabs across the top of every page.
 _NAV_TABS = re.compile(r"strategic\s*report|financial\s+statements", re.I)
 _STRATEGIC_APPROVED = re.compile(
-    r"\bstrategic\s+report\b[^.]{0,120}?\b(was|were|has\s+been)\s+approved\b[^.]{0,60}?\b(board|directors)\b",
+    r"\bstrategic\s+report\b[^.]{0,120}?(?<![a-z])(was|were|has\s+been)\s+(reviewed\s+and\s+)?approved\b[^.]{0,60}?\b(board|directors)\b",
     re.I)
+# Tabs that sit beside "Strategic report" in such a row.
+_OTHER_TABS = re.compile(r"governance|financial\s+statements|other\s+information|directors['’]?\s*report", re.I)
 # The sections outside the strategic report's own pages that explain the results.
 _CHAIR = r"(chairman|chairwoman|chairperson|chair)"
 _CHIEF = r"(chief\s+executive(\s+officer)?|ceo)"
@@ -299,6 +301,12 @@ def _near_top(text: str, pattern: re.Pattern[str]) -> bool:
     return at is not None and at < 10
 
 
+def _is_tab(text: str) -> bool:
+    """A "Strategic report" heading that is one of a row of tabs, printed on pages anywhere."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return any(len(line) < 70 and _OTHER_TABS.search(line) for line in lines[:6])
+
+
 def _starts_next_section(text: str) -> bool:
     """A new section starts at the top of a page. "Governance" lower down, or under a
     "Strategic report" running header, is a subheading inside the report."""
@@ -320,16 +328,18 @@ def _strategic_report_span(texts: list[str], end: int) -> tuple[int, int] | None
     # "The Strategic Report was approved by the Board" is the surest end, heading or not.
     approved = next((i for i in range(MIN_APPROVAL_PAGE - 1, end)
                      if _STRATEGIC_APPROVED.search(" ".join(texts[i].split()))), None)
-    if approved is not None:
-        return (start if start is not None and start <= approved else 0), approved + 1
     if start is None:
-        return None
+        return None if approved is None else (0, approved + 1)
+    # A tab doesn't say where the report begins: keep from the front, and only look for its end.
+    first = 0 if _is_tab(texts[start]) or (approved is not None and start > approved) else start
+    if approved is not None:
+        return first, approved + 1
     for i in range(start, end):
         if _APPROVAL.search(texts[i]) and _SIGNED.search(texts[i]):
-            return start, i + 1
+            return first, i + 1
         if i > start and _starts_next_section(texts[i]):
-            return start, i
-    return start, end
+            return first, i
+    return first, end
 
 
 def _titled_sections(text: str) -> tuple[set[int], set[int]]:

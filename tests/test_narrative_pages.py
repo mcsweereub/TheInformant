@@ -236,3 +236,14 @@ def test_auditors_report_headed_with_the_firms_name_is_found():
     pages, notes = narrative_pages([STRATEGIC, DIRECTORS, audit, STATEMENT])
     assert numbers(pages) == [1, 2]
     assert notes == []
+
+
+def test_a_strategic_report_tab_late_in_the_document_does_not_drop_the_report_before_it():
+    texts = long_report({50: "Strategic report\nOther information\nCulture"})
+    assert numbers(narrative_pages(texts)[0]) == list(range(1, 61))
+
+
+def test_reviewed_and_approved_ends_the_strategic_report():
+    approved = "Our strategic report on pages 2 to 30has been reviewed and approved by the Board."
+    texts = long_report({2: "Strategic report", 30: approved})
+    assert numbers(narrative_pages(texts)[0]) == list(range(2, 31))
