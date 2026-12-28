@@ -67,7 +67,8 @@ Also give profit_before_tax, profit_after_tax, total_assets, net_assets (total e
 INSURER_FIGURES_PROMPT = _PROMPT_START + """This company is an insurer.
 insurance_revenue: the line "insurance revenue", if the pages show it.
 gross_written_premiums: "gross premiums written" or "gross written premiums", if the pages show it. It is a different measure from insurance revenue: never put one in the other's place, and don't use net or earned premiums for either.
-Also give profit_before_tax, profit_after_tax, total_assets and net_assets (total equity, not total liabilities).""" + _PROMPT_END
+Also give profit_before_tax, profit_after_tax, total_assets and net_assets (total equity, not total liabilities).
+Life insurers may print two profits before tax. For profit_before_tax take the shareholders' line, for example "profit before tax attributable to shareholders' returns". Never take the line that includes policyholders' tax, for example "profit before tax (being tax attributable to shareholders' and policyholders' returns)": if it is the only one shown, leave profit_before_tax empty. A plain "profit before tax" line that mentions neither is fine.""" + _PROMPT_END
 
 _PARENTS_GUIDE = """smallest_group_parent and largest_group_parent: the parent of the smallest, and of the largest, group for which group accounts are drawn up that include this company. Notes often say "the smallest and largest group in which the results are consolidated is that headed by ...": then give the same parent for both. For each give name, registered_office (its registered office address, or else the country it is incorporated in) and copies_from (the address where copies of its group accounts can be obtained). Leave one empty if the pages don't say it: never fill it from the ultimate parent or from an owner."""
 
