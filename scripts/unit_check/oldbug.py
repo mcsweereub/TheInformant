@@ -18,7 +18,7 @@ from informant.sources.scan_ocr import ScanPdf
 
 
 def main(data: str, cache: str) -> None:
-    old = re.compile(r"(£|\$|€|e|f)?\s*['’`]?\s*000(?![,.]?\d)|thousands", re.I)
+    old = re.compile(r"(£|\$|€|e|f)?\s*['’`]?\s*(?<![\d,.])000|thousands", re.I)
     scan_table.UNIT_PATTERNS[1] = (old, "thousands")
     for number, sector in (("00068835", "bank"), ("00006369", "insurer")):
         for path in sorted((Path(data) / number).glob("*.pdf")):
