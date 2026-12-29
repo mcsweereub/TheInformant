@@ -70,6 +70,7 @@ class Table:
     rows: list[Row]
     header_y: float
     unsure: bool = False  # can't tell which column is the accounts' own figure
+    unit_stated: bool = False  # the unit is printed in this page's own column headings
 
 
 UNIT_PATTERNS = [
@@ -86,6 +87,13 @@ UNIT_PATTERNS = [
 def detect_unit(words: list[Word], header_y: float, height: float) -> str | None:
     """The unit in the column headings ('£m', "£'000", '£'); else the most common unit
     token anywhere on the page."""
+    return unit_and_source(words, header_y, height)[0]
+
+
+def unit_and_source(words: list[Word], header_y: float, height: float) -> tuple[str | None, bool]:
+    """detect_unit, plus whether the column headings themselves state that unit (rather than
+    it being picked up elsewhere on the page). With no year headings found (header_y < 0)
+    there are no headings to state it."""
     def unit_of(tok: str) -> str | None:
         tok = tok.strip(".,:;")
         for pattern, unit in UNIT_PATTERNS:
@@ -107,20 +115,22 @@ def detect_unit(words: list[Word], header_y: float, height: float) -> str | None
         joined.extend(out)
     words = joined
     near = [w.text for w in words if abs(w.yc - header_y) < height * 0.08]
+    headed = header_y >= 0
     for tok in near:
         if unit_of(tok):
-            return unit_of(tok)
+            return unit_of(tok), headed
     counts: dict[str, int] = {}
     for w in words:
         u = unit_of(w.text)
         if u:
             counts[u] = counts.get(u, 0) + 1
     if counts:
-        return max(counts, key=counts.get)
+        return max(counts, key=counts.get), False
     # A bare currency sign over the columns means whole pounds.
-    if any(re.fullmatch(r"[£$€][.:,'`’]?", w.text) for w in words):
-        return "units"
-    return None
+    sign = re.compile(r"[£$€][.:,'`’]?")
+    if any(sign.fullmatch(w.text) for w in words):
+        return "units", headed and any(sign.fullmatch(t) for t in near)
+    return None, False
 
 
 def find_columns(lines: list[list[Word]]) -> tuple[list[tuple[float, str]], float] | None:
@@ -292,7 +302,8 @@ def parse_table(words: list[Word], page_width: float, page_height: float) -> Tab
                 r.values = {0: r.values.get(0) or r.values[1]}
             columns = columns[:1]
     restore_decimals(rows)
-    return Table(columns, detect_unit(words, header_y, page_height), rows, header_y, unsure)
+    unit, stated = unit_and_source(words, header_y, page_height)
+    return Table(columns, unit, rows, header_y, unsure, stated)
 
 
 def restore_decimals(rows: list[Row]) -> None:
@@ -413,6 +424,8 @@ class Figure:
     checks: list[str] = field(default_factory=list)  # identities it passed
     failed: list[str] = field(default_factory=list)
     unsure: bool = False  # may be from the wrong column: no check can clear this
+    unit_stated: bool = False  # its page's column headings state the unit used
+    unit_doubt: bool = False  # the statements' units differ and this page's headings don't say
 
 
 def scale_of(unit: str | None) -> float:
@@ -432,6 +445,9 @@ def figures_from(tables: dict[str, Table]) -> dict[tuple[str, str], Figure]:
     for t in tables.values():
         if t.unit is None and known:
             t.unit = max(set(known), key=known.count)  # the statements share one unit
+    # A wrong unit scales every row alike, so no arithmetic sees it. Statements of one filing
+    # nearly always share a unit: where they don't, believe only what a page's headings say.
+    units_differ = len(set(known)) > 1
     for name, statement in STATEMENT_OF.items():
         table = tables.get(statement)
         if table is None:
@@ -447,7 +463,9 @@ def figures_from(tables: dict[str, Table]) -> dict[tuple[str, str], Figure]:
         for col, (value, _, raw) in sorted(row.values.items()):
             slot = slots.get(table.columns[col][1])
             if slot and (name, slot) not in out:
-                out[(name, slot)] = Figure(name, slot, value * scale, raw, unsure=table.unsure)
+                doubt = units_differ and not table.unit_stated
+                out[(name, slot)] = Figure(name, slot, value * scale, raw, unsure=table.unsure or doubt,
+                                           unit_stated=table.unit_stated, unit_doubt=doubt)
     _check(tables, out)
     return out
 

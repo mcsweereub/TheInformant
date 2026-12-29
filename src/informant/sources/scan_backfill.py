@@ -30,7 +30,7 @@ from .scan_ocr import (
 )
 from .scan_table import STATEMENT_OF, Row, Table, figures_from, parse_number, parse_table, pick
 
-VERSION = 4  # bump when the reading rules change, so cached readings are redone
+VERSION = 5  # bump when the reading rules change, so cached readings are redone
 # The headline figures to look for on each statement, by kind of company.
 WANTED = {
     None: {"pl": ("turnover", "profit_before_tax"), "bs": ("net_assets", "cash"), "cf": ()},
@@ -96,7 +96,7 @@ def _join(first: Table, second: Table) -> Table:
     rows = [Row(r.label, {index[second.columns[c][1]]: v for c, v in r.values.items()
                           if second.columns[c][1] in index}, below + r.y) for r in second.rows]
     return Table(first.columns, first.unit or second.unit, first.rows + rows, first.header_y,
-                 first.unsure or second.unsure)
+                 first.unsure or second.unsure, (first if first.unit else second).unit_stated)
 
 
 def _neighbour(pdf: ScanPdf, ref: PageRef, step: int) -> PageRef | None:
@@ -156,7 +156,8 @@ def read_filing(pdf: ScanPdf, pages: dict[str, list[int]], engine: str,
         value = f.value if f.value is not None and f.value == f.value else None  # NaN: no unit
         readings[f"{name}/{slot}"] = {"value": value, "raw": f.raw, "checks": f.checks,
                                       "failed": f.failed, "page": page_of.get(STATEMENT_OF[name]),
-                                      "unsure": f.unsure}
+                                      "unsure": f.unsure, "unit_stated": f.unit_stated,
+                                      "unit_doubt": f.unit_doubt}
     currency = currency_of(seen)
     if currency == "GBP" and not any("£" in w.text for w in seen):
         for reading in readings.values():  # no pound sign anywhere: may not be pounds at all
@@ -196,8 +197,24 @@ def passed(reading: dict | None) -> bool:
                 and not reading.get("unsure"))
 
 
+def unit_doubted(readings: list[dict]) -> bool:
+    """Of readings giving one value: was its unit doubted by one, and stated in the headings
+    for none? Another engine or filing repeating a misread unit is not evidence for it."""
+    return any(r.get("unit_doubt") for r in readings) and not any(r.get("unit_stated") for r in readings)
+
+
 def merge_engines(by_engine: dict[str, dict]) -> dict:
     """One filing's readings from several engines, {engine: reading}, for one figure."""
+    merged = _merge_engines(by_engine)
+    alike = [r for r in by_engine.values() if same(r["value"], merged["value"])]
+    if unit_doubted(alike):
+        return {**merged, "unsure": True, "unit_doubt": True, "unit_stated": False}
+    if any(r.get("unit_stated") for r in alike):  # one engine read it in the headings
+        return {**merged, "unit_stated": True}
+    return merged
+
+
+def _merge_engines(by_engine: dict[str, dict]) -> dict:
     ordered = [(e, by_engine[e]) for e in ENGINES if e in by_engine]
     values = [(e, r) for e, r in ordered if r["value"] is not None]
     if not values:
@@ -272,7 +289,8 @@ def combine(filings: list[dict], skip: frozenset[str] = frozenset()) -> tuple[li
         note = None
         if own and later and agree(own[1], later[1]):
             # two separate scans print the same figure: keep the more precise printing
-            chosen = min((own, later), key=lambda pair: printed_step(pair[1]))
+            # (but one whose unit isn't in doubt comes first)
+            chosen = min((own, later), key=lambda pair: (bool(pair[1].get("unit_doubt")), printed_step(pair[1])))
             verified = True
         elif own and later:
             if passed(later[1]):
@@ -287,6 +305,11 @@ def combine(filings: list[dict], skip: frozenset[str] = frozenset()) -> tuple[li
             chosen = own or later
             verified = passed(chosen[1])
         verified = verified and not chosen[1].get("unsure")
+        alike = [pair[1] for pair in (own, later) if pair and agree(pair[1], chosen[1])]
+        if unit_doubted(alike):
+            verified = False
+            note = (f"{name} to {end}: the statements seem to use different units and the column "
+                    "headings don't say which is right")
         source = filings[chosen[0]]
         period = periods.setdefault(end, {"period_end": end.isoformat(), "currency": source["currency"],
                                           "source_url": source["url"], "filed_on": source["filed_on"],
