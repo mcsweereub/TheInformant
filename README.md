@@ -115,6 +115,25 @@ All of this is exact registry data: no LLM, no scraping, about 4 seconds per com
 
 `--registry basic` keeps just the core (and the flags that need only the core).
 
+## An overseas parent's group accounts
+
+When a parent is incorporated abroad (named by the accounts note, the LEI record or the PSC
+register), the lookup searches for its consolidated accounts and puts them in `overseas_parent`.
+They are **the parent group's figures, never this company's**: each year carries the parent's name,
+currency, accounting standard and year end, and nothing is converted or mixed into `financials`.
+
+| Parent | Source | Gives |
+|---|---|---|
+| Norwegian | Brønnøysund register | 3 years of group figures, PDFs of the filed accounts |
+| EU, EEA listed (not German or Irish) | filings.xbrl.org, by LEI | 2 years of figures, links to 3 annual reports |
+| Files with the US SEC (US, or a 20-F filer) | SEC EDGAR | 3 years of figures, links to 10-K or 20-F |
+| Anything else, or nothing found | | "parent accounts not found", the parent's name and country, a register link |
+
+None needs a key. **SEC EDGAR is off until you set `INFORMANT_SEC_CONTACT`** (the SEC asks for a
+contact address with every request; it is sent to sec.gov only). filings.xbrl.org is slow and
+incomplete. A parent is matched on legal name and country; if two companies fit, neither is taken.
+Skip it with `--skip overseas`. What has been tried: [docs/overseas-parents.md](docs/overseas-parents.md).
+
 ## Group accounts parents
 
 A subsidiary's accounts notes must name who draws up the group accounts that include it. When
@@ -340,6 +359,7 @@ Free, official sources, none of which needs a key. Each one can be left out with
 | `--skip`    | Section            | What it adds |
 |-------------|--------------------|--------------|
 | `gleif`     | `lei`              | The company's Legal Entity Identifier record from GLEIF: parent companies as the company itself reports them (often a foreign parent the UK register doesn't show), subsidiaries with LEIs, securities issued (ISINs), and why no parent is reported (for example `NATURAL_PERSONS`: owned by people, who aren't named). Found by company number, else an exact UK legal name. |
+| `overseas`  | `overseas_parent`  | An overseas parent's group accounts (see [above](#an-overseas-parents-group-accounts)). |
 | `contracts` | `public_contracts` | UK public-sector contracts awarded to the company, from Contracts Finder (since 2015) and Find a Tender (see [Public contracts](#public-contracts)): buyer, title, value and dates. |
 | `donations` | `political_donations` | Donations the company made to UK parties, referendum campaigners and politicians (the Electoral Commission's register, above the reporting threshold): recipient, amount, date, cash or in kind, with totals per recipient. The current and previous names are searched, and a donation counts only if the donor's company number is the company's (or, filed without a number, the exact name). Recipients are named, including politicians (public figures; `to_individual` marks them); individual donors are never read. Other UK companies in the group (parents from the ownership chain and the LEI record, subsidiaries with LEIs) are searched on their own company numbers and listed separately in `group`. `accounts_statement` quotes what the latest accounts say about political donations (directors' report), from the iXBRL filing, the annual report or the OCR text. |
 | `jobs`      | `hiring`           | Open roles from the company's public job board (Greenhouse, Lever, Workable, Ashby, SmartRecruiters, Recruitee), counted by department and location. The board is found from the site's links; without one, the brand name is tried on Greenhouse and Workable, and accepted only if the board names the same employer and has open roles. Titles, teams and places only: no people. |
@@ -568,6 +588,7 @@ always present (empty when not yet populated), and every section carries
 | customers        | LLM + Companies House  | done    |
 | hiring           | public job boards (ATS)| done    |
 | lei              | GLEIF                  | done    |
+| overseas_parent  | SEC, filings.xbrl.org, Brreg | done |
 | public_contracts | Contracts Finder, Find a Tender | done |
 | political_donations | Electoral Commission | done   |
 | domain           | DNS, cert logs, Wayback| done    |
@@ -613,7 +634,7 @@ informant --env-file C:/path/informant.env lookup ...   # use a different settin
 `{"event": "progress", "stage": "crawl", "status": "done", "message": "5 pages read", "data": {...}, "ts": "..."}`.
 Stages, in order: `resolve`, `companies_house`, `registry_details`, `wikipedia`,
 `website_discovery`, `crawl`, `extract`, `llm`, `accounts_parents` (only when there is a note to read),
-`accounts_scan`, `accounts_pdf`, `accounts_reasons`, `parent_reasons`,
+`accounts_scan`, `accounts_pdf`, `accounts_reasons`, `parent_reasons`, `overseas_parent`,
 `news`, `save`. Status is `started`, `done`,
 `skipped` or `failed`. `registry_details` also sends `progress` events naming each
 step ("Reading filed accounts", "Tracing ownership"...).

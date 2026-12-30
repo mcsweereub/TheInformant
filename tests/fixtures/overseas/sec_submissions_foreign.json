@@ -1,0 +1,38 @@
+{
+ "cik": "0000003333",
+ "name": "NORDIC EXAMPLE A S",
+ "entityType": "operating",
+ "stateOfIncorporation": "",
+ "stateOfIncorporationDescription": "",
+ "addresses": {
+  "business": {
+   "city": "X",
+   "stateOrCountry": "G7",
+   "stateOrCountryDescription": "Denmark",
+   "isForeignLocation": null,
+   "country": null,
+   "countryCode": null
+  }
+ },
+ "formerNames": [],
+ "filings": {
+  "recent": {
+   "accessionNumber": [
+    "0000000000-26-000000",
+    "0000000000-26-000001"
+   ],
+   "reportDate": [
+    "2026-06-30",
+    "2025-12-31"
+   ],
+   "form": [
+    "6-K",
+    "20-F"
+   ],
+   "primaryDocument": [
+    "doc0.htm",
+    "doc1.htm"
+   ]
+  }
+ }
+}

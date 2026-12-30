@@ -26,6 +26,7 @@ from .sources.land_registry import (
     property_material,
 )
 from .sources.news import search_names
+from .sources.overseas_parent import fetch_overseas_parent
 from .sources.website.feeds import feeds_material, shopify_catalogue, wordpress_posts
 from .sources.website.fetch import Crawler
 from .sources.website.parse import CrawlResult, Page
@@ -46,6 +47,22 @@ def research_lei(profile: CompanyProfile, *, cache=None, progress: ProgressFn | 
         emit(progress, "lei", "done", lei.lei, lei=lei.lei, subsidiaries=lei.subsidiaries_total)
     else:
         emit(progress, "lei", "skipped", lei.notes[-1] if lei.notes else "No LEI")
+
+
+def research_overseas_parent(profile: CompanyProfile, *, cache=None,
+                             progress: ProgressFn | None = None) -> None:
+    """Fill profile.overseas_parent with the parent's group accounts, if a parent abroad
+    is known."""
+    emit(progress, "overseas_parent", "started", "Looking for an overseas parent's group accounts")
+    section = profile.overseas_parent = fetch_overseas_parent(profile, cache=cache)
+    if section.status is None:
+        emit(progress, "overseas_parent", "skipped", "No overseas parent known")
+        return
+    name = f"{section.parent.name} ({section.parent.country})"
+    message = {"found": f"{name}: {len(section.years)} year(s) of group figures",
+               "not_found": f"Parent accounts not found: {name}",
+               "unchecked": f"Parent accounts couldn't be fully checked: {name}"}[section.status]
+    emit(progress, "overseas_parent", "done", message, result=section.status)
 
 
 def research_contracts(profile: CompanyProfile, *, cache=None,

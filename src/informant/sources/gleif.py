@@ -45,9 +45,14 @@ COMPANIES_HOUSE_RA = "RA000585"  # GLEIF's code for the Companies House register
 def _entity(record: dict) -> LeiEntity:
     e = record["attributes"]["entity"]
     at_ch = (e.get("registeredAt") or {}).get("id") == COMPANIES_HOUSE_RA
+    number = e.get("registeredAs") or None
     return LeiEntity(lei=record["id"], name=e["legalName"]["name"],
                      country=(e.get("legalAddress") or {}).get("country"),
-                     company_number=(e.get("registeredAs") or None) if at_ch else None)
+                     company_number=number if at_ch else None,
+                     # Another country's register, or another authority: its own number.
+                     register_number=None if at_ch else number,
+                     registration_authority=(None if at_ch
+                                             else (e.get("registeredAt") or {}).get("id")))
 
 
 class Gleif:

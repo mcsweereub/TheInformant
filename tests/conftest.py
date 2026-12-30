@@ -29,6 +29,7 @@ def no_cache_by_default(monkeypatch, tmp_path_factory):
     # DNS/certificates/Wayback) are tested in test_public_data.py.
     monkeypatch.setenv("INFORMANT_SKIP", "all")
     monkeypatch.delenv("GUARDIAN_API_KEY", raising=False)
+    monkeypatch.delenv("INFORMANT_SEC_CONTACT", raising=False)
     # Land Registry: never the real key or the user's downloaded copy (test_property.py
     # builds small ones in temp folders).
     monkeypatch.delenv("LAND_REGISTRY_API_KEY", raising=False)
