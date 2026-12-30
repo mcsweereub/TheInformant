@@ -99,6 +99,9 @@ All of this is exact registry data: no LLM, no scraping, about 4 seconds per com
   liabilities" includes capital and reserves). Both are then added up, only when the whole statement
   agrees with the sum, listed in the period's `calculated` list and shown with `†`. A bank reporting
   under international standards with no total income line shows none.
+
+  Each period's `from_pages` list names the figures read from a scan or a PDF, whether or not they
+  passed a check. A year's `method` is only its main source: an `ixbrl` year can hold some.
 - **Charities** (those with scanned accounts) have their income read from the Statement of
   Financial Activities, as two fields of their own: `charity_income` (everything received, donations
   and grants included: **not turnover**) and `charity_net_income` (income less expenditure, negative

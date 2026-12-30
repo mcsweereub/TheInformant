@@ -83,6 +83,36 @@ def test_merge_verified_replaces_unverified_and_a_better_source_can():
     assert periods[0].turnover == 3 and periods[0].unverified == ["turnover"]
 
 
+def test_merge_records_which_figures_of_a_tagged_year_came_from_pages():
+    periods = [period(2024, net_assets=100, method="ixbrl")]
+    merge_period(periods, period(2024, ["turnover"], net_assets=999, cash=1, turnover=1, method="ocr"))
+    assert periods[0].method == "ixbrl"
+    assert periods[0].from_pages == ["turnover", "cash"]  # net_assets kept its tagged value
+    merge_period(periods, period(2024, turnover=2, method="annual_report"))
+    assert periods[0].from_pages == ["cash", "turnover"]  # replaced by another page reading
+    merge_period(periods, period(2024, turnover=3, method="ixbrl"), replace_unverified=True)
+    assert periods[0].from_pages == ["cash", "turnover"]  # a verified figure isn't replaced
+
+
+def test_a_tagged_figure_replacing_a_page_figure_is_no_longer_from_pages():
+    periods: list[FinancialPeriod] = []
+    merge_period(periods, period(2024, ["cash"], cash=1, net_assets=5, method="ocr"))
+    assert periods[0].from_pages == ["cash", "net_assets"]  # a new year is recorded too
+    merge_period(periods, period(2024, cash=2, method="ixbrl"))
+    assert periods[0].cash == 2 and periods[0].from_pages == ["net_assets"]
+
+
+@pytest.mark.parametrize("method, expected", [("ixbrl", ["cash"]),
+                                              ("ocr", ["cash", "net_assets"])])
+def test_profiles_saved_before_from_pages_still_load(method, expected):
+    saved = profile(period(2024, ["cash"], cash=1, net_assets=5, method=method)).model_dump(mode="json")
+    saved["schema_version"] = "0.25.0"
+    del saved["financials"]["periods"][0]["from_pages"]
+    loaded = CompanyProfile.model_validate(saved)
+    loaded.drop_inapplicable_figures()  # running again adds nothing twice
+    assert loaded.financials.periods[0].from_pages == expected
+
+
 def test_merge_never_mixes_currencies():
     periods = [period(2024, net_assets=100)]
     assert not merge_period(periods, period(2024, cash=5, currency="EUR"))

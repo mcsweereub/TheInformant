@@ -359,7 +359,10 @@ def merge_period(periods: list[FinancialPeriod], new: FinancialPeriod, *,
                  replace_unverified: bool = False) -> bool:
     """Add `new` to `periods` figure by figure. A figure already there stays, unless it is
     unverified and `new` has it verified (or `replace_unverified` says the new source is
-    better). Returns True if anything changed."""
+    better). Each figure taken keeps its marks, including whether it was read from pages
+    (a scan or a PDF). Returns True if anything changed."""
+    if new.method in ("ocr", "annual_report"):
+        new.from_pages = [n for n in PERIOD_FIGURES if getattr(new, n) is not None]
     old = next((p for p in periods
                 if abs((p.period_end - new.period_end).days) <= SAME_YEAR_DAYS), None)
     if old is None:
@@ -385,4 +388,8 @@ def merge_period(periods: list[FinancialPeriod], new: FinancialPeriod, *,
                 old.calculated.remove(name)
             if name in new.calculated:
                 old.calculated.append(name)
+            if name in old.from_pages:
+                old.from_pages.remove(name)
+            if name in new.from_pages:
+                old.from_pages.append(name)
     return changed

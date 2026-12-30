@@ -198,12 +198,14 @@ def test_a_charitys_figures_are_never_shown_as_turnover_or_profit():
              "charity_net_income": -80_000, "net_assets": 5},
             # read from a PDF by something that took income for turnover
             {"period_end": "2024-12-31", "method": "annual_report", "turnover": 1_150_000,
-             "profit_before_tax": 120_000, "unverified": ["turnover"]},
+             "profit_before_tax": 120_000, "unverified": ["turnover"],
+             "from_pages": ["turnover", "profit_before_tax"]},
         ]},
     })
     assert profile.charity
     older = profile.financials.periods[1]
-    assert older.turnover is None and older.profit_before_tax is None and older.unverified == []
+    assert older.turnover is None and older.profit_before_tax is None
+    assert older.unverified == older.from_pages == []
     labels = [text for _, text in headline(profile.sector, profile.financials.periods)]
     assert labels == ["Charity income", "Net income/(spending)", "Net assets", "Cash"]
 

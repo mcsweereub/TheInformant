@@ -75,6 +75,11 @@ def test_total_equity_falls_back_to_the_equity_tag():
     assert profile(ORDINARY, period(equity=4)).financials.periods[0].net_assets is None
 
 
+def test_from_pages_follows_the_figures_a_sector_copies_and_drops():
+    p = profile(BANK, period(equity=4, cash=1, from_pages=["equity", "cash"])).financials.periods[0]
+    assert p.from_pages == ["equity", "net_assets"]
+
+
 # --- displays -----------------------------------------------------------------------------
 
 
