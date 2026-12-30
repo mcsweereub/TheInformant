@@ -111,8 +111,25 @@ All were there before. The first three are wrong figures shown as checked.
 - 00102498 (BP): "$ million" missed, so net assets show as 74,000; turnover is read from page 201, not the
   group's income statement.
 - 14291666: "USD'000" isn't recognised, so dollars are labelled as pounds (flagged).
-- DFS 2021 to 2024: profit after tax is the line for continuing operations, not the whole year (2022: 44.2m
-  shown, 31.4m for the year).
+- DFS 2021 to 2024: profit after tax was the line for continuing operations. Fixed since (below).
+
+## The whole year's profit where part of the business was discontinued (job #453, scan version 14)
+
+Where the word "discontinued" comes between a profit line and a later "profit for the year" line, the later
+one is read, and "profit before tax + tax" adds the discontinued rows. Rows from the earnings per share or
+comprehensive income headings down aren't considered. A "continuing operations" figure with a discontinued
+result under it, but no whole-year line read, is not marked as checked.
+
+| Accounts to (DFS) | Shown before | Shown now |
+|---|---|---|
+| June 2021 (as restated in 2022) | 92.1m | 88.7m |
+| June 2022 | 44.2m | 31.4m |
+| June 2023 | 23.0m | 26.2m |
+| June 2024 | -4.7m | -4.4m |
+
+No other DFS figure changed (56 before and after), and the last three rows match the pages by eye. The 70
+sampled companies: 921 figures before and after, none changed. So the sample shows the rule does no harm
+there; DFS is the only real filing it has been seen to fix.
 
 ## Running it
 
