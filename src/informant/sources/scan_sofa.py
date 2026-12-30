@@ -38,6 +38,13 @@ _SPECKED_COMMA = re.compile(r"(?<=\d);(?=\d{3}(?!\d))")
 # Rows between total expenditure and net income that move it: investment gains and tax.
 _MOVES = re.compile(r"gain|loss|\btax", re.I)
 _NET = re.compile(r"^net\s*[()/ ]*(income|expenditure|incoming|outgoing)", re.I)
+# Some statements print no net income line, only this one. The SORP's order is investment gains,
+# net income, transfers (nil in a total column), other recognised gains: so the two are the same
+# figure, unless this statement puts its investment gains further down (see _check_movement).
+NET_MOVEMENT = re.compile(
+    r"^net\s*movement\s*(in|of)\s*(total\s*)?funds?\s*before\s*(all\s*)?other\s*"
+    r"(recogni[sz]ed\s*)?(gains|losses|\(losses|\(gains)", re.I)
+_INVESTMENT_MOVE = re.compile(r"(invest|realised).*(gain|loss)|(gain|loss).*(invest|realised)", re.I)
 
 
 def _is_figure(text: str) -> bool:
@@ -172,6 +179,7 @@ def parse_sofa(words: list[Word], page_width: float, page_height: float) -> Tabl
         return None
     restore_decimals(rows)
     _sign_net_rows(rows)
+    _check_movement(rows)
     unit, stated = unit_and_source(words, header_y, page_height)
     names = ("cur", "prior")
     return Table([(columns[i], names[slot]) for slot, i in enumerate(chosen)], unit, rows, header_y,
@@ -202,6 +210,21 @@ def net_of_rows(rows: list[Row], net: Row, col: int) -> list[float]:
              if spent.y < r.y < net.y and col in r.values and _MOVES.search(r.label)
              and not _NET.search(clean_label(r.label)) and "before" not in r.label.lower()]
     return [before + sum(moves), before]
+
+
+def _check_movement(rows: list[Row]) -> None:
+    """Keep a "net movement in funds before other recognised gains" figure only where it is
+    certainly net income: income less expenditure, plus the gains and tax above it, with no
+    investment gain or loss below it. Anything else is dropped, so it is never shown."""
+    for row in rows:
+        if not NET_MOVEMENT.search(clean_label(row.label)):
+            continue
+        for col, (value, decimals, _) in list(row.values.items()):
+            expected = net_of_rows(rows, row, col)[:1]  # with the gains, not without
+            later = any(r.y > row.y and r.values.get(col, (0,))[0]
+                        and _INVESTMENT_MOVE.search(r.label) for r in rows)
+            if later or not any(close(e, value, decimals) for e in expected):
+                del row.values[col]
 
 
 def _sign_net_rows(rows: list[Row]) -> None:

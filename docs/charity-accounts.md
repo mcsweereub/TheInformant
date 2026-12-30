@@ -12,6 +12,26 @@ profit and loss account. It is now read from scanned filings (`sources/scan_sofa
 
 "Net movement in funds" is not used.
 
+### The one exception: "Net movement in funds before other recognised gains"
+
+Some statements have no net income line and print this instead. In the Charities SORP (FRS 102),
+Table 2, the order is: income, expenditure, gains on investments, **net income/(expenditure)**,
+transfers between funds, other recognised gains, net movement in funds. Transfers are nil in a
+total column (para 4.60), so "net movement before other recognised gains" is net income, as long
+as investment gains come above it.
+
+It is read only when there is no net income/(expenditure) line, and each year's figure must:
+
+- equal income less expenditure, plus the gains and tax printed above it, and
+- have no investment (or "realised"/"unrealised") gain or loss below it.
+
+Otherwise that year shows no net figure. "Net movement in funds before transfers" is not read.
+
+Sources: the SORP's section 4 as published by Chartered Accountants Ireland, which is the 2015
+text ([Table 2](https://charteredaccountants.ie/chariotindex/text/cc_sorp_frs102/57.html),
+[transfers](https://charteredaccountants.ie/chariotindex/text/cc_sorp_frs102/75.html)). The
+2019 and 2026 editions could not be fetched (30 December 2026), so they are **not checked**.
+
 A company is treated as a charity when its figures came from a SoFA, not by SIC code. Turnover and
 profit figures read from its PDFs (by the OCR table rules or the LLM) are then not kept. Figures
 the charity itself tagged (iXBRL) in other years stay as filed.
@@ -75,9 +95,14 @@ Faults found and fixed:
 - **A net figure dropped** (2016 as first printed). A speck turned a comma into a semicolon. No
   wrong figure was shown, as the restated one is used.
 
-The 2021 filing has no "net income/(expenditure)" line: its nearest is "Net movement in funds
-before other recognised gains" (431,781), which is not read. The 2022 filing restates 2021 with a
-net line, so the year is filled from there, as it would not be for a company's newest filing.
+The 2021 filing has no "net income/(expenditure)" line. It prints "Net movement in funds before
+other recognised gains" (431,781), a deficit, equal to income 4,584,421 less expenditure
+5,016,202 (read by eye, page 54), with only a fixed asset revaluation gain below it. Scan version
+11 (10 on the job's own branch) reads it. The 2022 filing restates 2021 as 165,448, and that is still the figure shown: it has
+new comparatives and counts 597,617 of revaluation and investment gains above its net line (page
+59). So the restatement does not confirm (431,781); the 2021 statement's arithmetic and layout do.
+
+All ten filings were read again with scan version 10: the same 22 figures, none unverified.
 
 To repeat it (no key needed; `bench-data/` is gitignored; reading takes about 20 minutes):
 
@@ -90,7 +115,8 @@ reading) and `debug.py` (the words and rows on one page).
 ## Known gaps
 
 - Small charities filing tagged (iXBRL) accounts get no charity fields.
-- A statement whose net line is worded "Net movement in funds before ..." gives no net figure.
+- A statement whose only net line is "Net movement in funds before transfers", or any other
+  wording not listed above, gives no net figure.
 - An unlabelled total is not shown if a line above it was misread, or if the section has
   subtotals that would be counted twice.
 - A statement split over two pages, the second headed "continued", loses what is on the second.

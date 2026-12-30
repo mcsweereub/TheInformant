@@ -390,10 +390,13 @@ LABELS: dict[str, list[re.Pattern[str]]] = {
         r"^total income( and endowments)?$", r"^total incoming resources$"),
     "charity_net_income": _patterns(
         # The statement's own "net income/(expenditure)" line first; "before ..." lines only
-        # when there is no other. "Net movement in funds" is a different figure.
+        # when there is no other. Plain "Net movement in funds" is a different figure.
         r"^net [()/ ]*(income|expenditure|incoming|outgoing)(?!.*(before|from|asset))",
         r"^net [()/ ]*(income|expenditure|incoming|outgoing).*before (transfers|tax)",
-        r"^net [()/ ]*(income|expenditure|incoming|outgoing)(?!.*(from|asset))"),
+        r"^net [()/ ]*(income|expenditure|incoming|outgoing)(?!.*(from|asset))",
+        # Last resort: scan_sofa.py keeps this line's figure only where it equals net income.
+        r"^net movement (in|of) (total )?funds? before (all )?other "
+        r"(recogni[sz]ed )?(gains|losses|\(losses|\(gains)"),
     "cash": _patterns(
         r"^cash (at bank|and cash equivalents|in hand)", r"^cash$", r"^cash and short[- ]term deposits",
         r"^cash and balances at central banks?"),
