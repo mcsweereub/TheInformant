@@ -12,6 +12,7 @@ income is not a profit before tax. They have their own field names for that reas
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 
 from .scan_ocr import Word, lines_of
 from .scan_table import (
@@ -32,6 +33,8 @@ _IN = re.compile(r"^(income|incoming resources)\b", re.I)
 _OUT = re.compile(r"^(expenditure|resources (expended|used))\b", re.I)
 _EXPENDITURE = re.compile(r"^total\s*(expenditure|resources\s*(expended|used))( on)?$", re.I)
 _INCOME = re.compile(r"^total\s*(income(\s*and\s*endowments)?|incoming\s*resources)$", re.I)
+# A speck on a scan turns a thousands comma into a semicolon: "123;456".
+_SPECKED_COMMA = re.compile(r"(?<=\d);(?=\d{3}(?!\d))")
 # Rows between total expenditure and net income that move it: investment gains and tax.
 _MOVES = re.compile(r"gain|loss|\btax", re.I)
 _NET = re.compile(r"^net\s*[()/ ]*(income|expenditure|incoming|outgoing)", re.I)
@@ -94,6 +97,7 @@ def _total_columns(words: list[Word], columns: list[float], top: float,
 def parse_sofa(words: list[Word], page_width: float, page_height: float) -> Table | None:
     """A table of the Total columns only ("cur", "prior"). Each row's `funds` says whether
     the fund columns beside a total add up to it."""
+    words = [replace(w, text=_SPECKED_COMMA.sub(",", w.text)) for w in words]
     lines = [join_split_numbers(line) for line in lines_of(words)]
     words = [w for line in lines for w in line]
     top = min((w.yc for w in words if w.x0 > page_width * 0.3 and _is_figure(w.text)), default=None)
@@ -118,6 +122,7 @@ def parse_sofa(words: list[Word], page_width: float, page_height: float) -> Tabl
 
     rows: list[Row] = []
     section, pending = None, ""
+    section_start = 0  # rows[section_start:] are the lines of the section being read
     for line in lines:
         if line[0].yc <= header_y + 2:
             continue
@@ -139,14 +144,11 @@ def parse_sofa(words: list[Word], page_width: float, page_height: float) -> Tabl
             label = f"{pending} {label}"
         if not cells:
             name = clean_label(label)
-            section = "in" if _IN.search(name) else "out" if _OUT.search(name) else section
+            if _IN.search(name) or _OUT.search(name):
+                section, section_start = "in" if _IN.search(name) else "out", len(rows)
             pending = label
             continue
         pending = ""
-        # Inside a section its sum is often labelled "Total" alone, or not at all.
-        if section and clean_label(label).lower() in ("", "total"):
-            label = "Total income" if section == "in" else "Total expenditure"
-            section = None
         values, adds = {}, {}
         for slot, i in enumerate(chosen):
             if i not in cells:
@@ -156,8 +158,16 @@ def parse_sofa(words: list[Word], page_width: float, page_height: float) -> Tabl
             if parts:
                 decimals = max(cells[i][1], *(p[1] for p in parts))
                 adds[slot] = close(sum(p[0] for p in parts), cells[i][0], decimals)
-        if values:
-            rows.append(Row(label, values, line[0].yc, adds))
+        if not values:
+            continue
+        # Inside a section its sum is often labelled "Total" alone, or not at all. An unlabelled
+        # line must add up to be the sum: OCR can also split a line's figures from its label.
+        name = clean_label(label).lower()
+        if section and (name == "total" or not name and _sums(rows[section_start:], values)):
+            label = "Total income" if section == "in" else "Total expenditure"
+        if _INCOME.search(clean_label(label)) or _EXPENDITURE.search(clean_label(label)):
+            section = None
+        rows.append(Row(label, values, line[0].yc, adds))
     if not rows:
         return None
     restore_decimals(rows)
@@ -166,6 +176,15 @@ def parse_sofa(words: list[Word], page_width: float, page_height: float) -> Tabl
     names = ("cur", "prior")
     return Table([(columns[i], names[slot]) for slot, i in enumerate(chosen)], unit, rows, header_y,
                  unit_stated=stated)
+
+
+def _sums(above: list[Row], values: dict[int, tuple[float, int, str]]) -> bool:
+    """Whether the lines above add up to these figures, in either year."""
+    for col, (value, decimals, _) in values.items():
+        parts = [r.values[col][0] for r in above if col in r.values]
+        if value and parts and close(sum(parts), value, decimals):
+            return True
+    return False
 
 
 def net_of_rows(rows: list[Row], net: Row, col: int) -> list[float]:
