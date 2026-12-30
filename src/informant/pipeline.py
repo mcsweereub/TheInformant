@@ -606,7 +606,7 @@ def research_scanned_accounts(profile: CompanyProfile, *, accounts_cache=None,
         with CompaniesHouseClient(os.environ.get("COMPANIES_HOUSE_API_KEY", "")) as ch:
             filings = [Filing(f.made_up, f.filed_on, f.url, f.meta_url,
                               partial(ch.document_content, f.meta_url, "application/pdf",
-                                      max_bytes=MAX_SCAN_BYTES))
+                                      max_bytes=MAX_SCAN_BYTES), f.group)
                        for f in scans]
             periods, notes = backfill(filings, cache=accounts_cache, progress=step,
                                       sector=profile.sector)

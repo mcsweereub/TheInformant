@@ -150,6 +150,7 @@ def test_figures_come_from_the_zip_not_an_older_year():
             latest.net_assets, latest.method) == (date(2026, 3, 31), 1.2e9, 3e8, 9e7, 5e8, "ixbrl")
     assert latest.source_url.endswith("/t2026/document?format=zip&download=1")
     assert [(f.meta_url, f.esef) for f in fin._scanned] == [("doc-2026", True), ("doc-2025", False)]
+    assert all(f.group for f in fin._scanned)  # listed by Companies House as group accounts
     assert "no political donations" in fin._political_statement[0]
     assert [n for n in fin.notes if "PDF only" in n] == [n for n in fin.notes if "2025-03-31" in n]
     assert ("doc-2026", PDF) not in client.asked

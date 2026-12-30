@@ -249,6 +249,7 @@ class ScannedFiling(NamedTuple):
     meta_url: str  # document metadata URL: downloads it, and keys the cache
     # A ZIP (ESEF) filing, not a scan: listed for its text only, its figures come from tags.
     esef: bool = False
+    group: bool = False  # Companies House lists it as group accounts
 
 
 class Citation(BaseModel):

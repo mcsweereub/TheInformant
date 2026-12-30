@@ -208,7 +208,7 @@ def table(*rows: tuple[str, float, float]) -> Table:
 
 def scanned(monkeypatch, sector, pl: Table, bs: Table) -> dict:
     monkeypatch.setattr(scan_backfill, "ScanPdf", lambda data: None)
-    monkeypatch.setattr(scan_backfill, "find_pages", lambda pdf, workers, sector: {"pl": [0], "bs": [1]})
+    monkeypatch.setattr(scan_backfill, "find_pages", lambda pdf, workers, sector, group: {"pl": [0], "bs": [1]})
     monkeypatch.setattr(scan_backfill, "_table",
                         lambda pdf, number, engine, wanted: ((pl, bs)[number], []))
     monkeypatch.setattr(scan_backfill, "rapid_available", lambda: False)

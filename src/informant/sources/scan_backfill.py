@@ -54,6 +54,7 @@ class Filing:
     url: str  # public page for the source link
     key: str  # document metadata URL, for the cache
     load: Callable[[], bytes]  # downloads the PDF
+    group: bool = False  # Companies House lists it as group accounts
 
 
 # --- reading one filing with one engine ---------------------------------------------------------
@@ -107,7 +108,7 @@ def _neighbour(pdf: ScanPdf, ref: PageRef, step: int) -> PageRef | None:
     """The page before or after; beside a half page that is its other half."""
     if not isinstance(ref, int):
         number, side, unsure = ref
-        if 0 <= side + step <= 1:
+        if side is not None and 0 <= side + step <= 1:
             return [number, side + step, unsure]
         ref = number
     return ref + step if 0 <= ref + step < len(pdf) else None
@@ -149,7 +150,7 @@ def read_filing(pdf: ScanPdf, pages: dict[str, list[int]], engine: str,
             if table is None:
                 continue
             if not isinstance(ref, int) and ref[2]:
-                table.unsure = True  # two halves, and neither says which is the group's
+                table.unsure = True  # may be the parent company's, not the group's
             if statement == "pl" and sector == "insurer":
                 table, words = _other_half(pdf, ref, engine, table, words)
             good = not wanted or any(pick(table, f) for f in wanted)
@@ -368,7 +369,7 @@ def backfill(filings: list[Filing], *, cache=None, progress: Callable[[str], Non
             return
         pdf = ScanPdf(s["filing"].load())
         if s["pages"] is None:
-            s["pages"] = find_pages(pdf, workers, sector)
+            s["pages"] = find_pages(pdf, workers, sector, s["filing"].group)
         if "rapid" in todo:  # RapidOCR uses all cores itself
             s["engines"]["rapid"] = read_filing(pdf, s["pages"], "rapid", sector)
             todo.remove("rapid")
