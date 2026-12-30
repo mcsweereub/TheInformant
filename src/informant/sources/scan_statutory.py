@@ -39,7 +39,7 @@ _NET = re.compile(r"^net (interest|fees?|commissions?)\b")
 _BAD_DEBT = re.compile(r"provision|impairment|written off|\bbad\b|doubtful|credit loss")
 _PAID = re.compile(r"^(interest|fees?|commissions?)\b.*\b(payable|paid|expenses?)\b")
 _EARNED = re.compile(
-    r"\b(interest|fees?|commissions?)\b.*\b(receivable|income)\b|debt securities|fixed.income securities"
+    r"\b(interest|fees?|commissions?|finance)\b.*\b(receivable|income)\b|debt securities|fixed.income securities"
     r"|^dividend|^income from |\bdealing\b|^other (operating )?income\b|^(rental|leasing|lease) income"
     r"|\b(gains?|loss(es)?)\b.*\b(financial|derivatives?|exchange|fair value|hedg)|exchange (income|gains?|profits?)")
 _COST = re.compile(r"administrative|expenses?\b|\bstaff\b|depreciation|amortisation|operating (charges?|costs?)"
@@ -67,6 +67,9 @@ def total_income(table: Table, col: int) -> tuple[float, int] | None:
     for row in rows:
         label, value = _label(row), row.values[col][0]
         if not value:  # adds nothing; the "£000" under the years reads as a row of noughts
+            continue
+        # "Total operating expenses" reads like one more expense: see if it is a total first.
+        if label.startswith("total") and _is_subtotal(value, every, decimals):
             continue
         if _NET.match(label):
             kind = label.split()[1].rstrip("s")
@@ -119,21 +122,44 @@ _LIABILITY = re.compile(r"provision|deposit|creditor|accrual|deferred|liabilit|d
                         r"|\btax|pension|lease|borrowing|reinsur|amounts (owed|due)|\bloan")
 
 
+def _unlabelled_equity(table: Table, col: int, liabilities: Row, end: Row) -> tuple[float, int] | None:
+    """Equity printed under "Total liabilities" as a total with no label (Weatherbys). Only when
+    the rows above it, in this column or the year's other one, add up to it, and it and total
+    liabilities make total assets."""
+    below = [r for r in table.rows if liabilities.y < r.y < end.y]
+    found = next((r for r in below if col in r.values and not _label(r) and r.values[col][0]), None)
+    if found is None:
+        return None
+    same_year = [c for c, (_, name) in enumerate(table.columns) if name == table.columns[col][1]]
+    parts = [(r, c) for r in below if r.y < found.y for c in same_year if c in r.values]
+    value, decimals, _ = found.values[col]
+    if not any("share capital" in _label(r) for r, _ in parts) \
+            or not close(sum(r.values[c][0] for r, c in parts), value, decimals) \
+            or not close(liabilities.values[col][0] + value, end.values[col][0], decimals):
+        return None
+    return value, decimals
+
+
 def total_equity(table: Table, col: int) -> tuple[float, int] | None:
     """(capital and reserves, decimals) of a statutory balance sheet, in the table's units.
-    Only when total liabilities equals total assets and the rows between them add up to it."""
-    end = next((r for r in table.rows if col in r.values and _TOTAL_LIABILITIES.match(_label(r))), None)
-    if end is None:
-        return None
-    start = next((r for r in table.rows
-                  if r.y < end.y and col in r.values and _TOTAL_ASSETS.match(_label(r))), None)
+    Only when the total of liabilities and capital equals total assets and the rows between
+    them add up to it."""
+    start = next((r for r in table.rows if col in r.values and _TOTAL_ASSETS.match(_label(r))), None)
     if start is None:
         return None
+    totals = [r for r in table.rows
+              if r.y > start.y and col in r.values and _TOTAL_LIABILITIES.match(_label(r))]
+    # "Total liabilities" may stop short of equity, with "... and equity" further down.
+    end = next((r for r in totals if close(start.values[col][0], r.values[col][0], _decimals([r], col))), None)
+    if end is None:
+        return None  # liabilities without equity, as under IFRS
+    if totals[0] is not end:
+        found = _unlabelled_equity(table, col, totals[0], end)
+        if found:
+            return found
     rows = [r for r in table.rows if start.y < r.y < end.y and col in r.values]
     decimals = _decimals([*rows, start, end], col)
     total = end.values[col][0]
-    if not close(start.values[col][0], total, decimals):
-        return None  # liabilities without equity, as under IFRS
     kept: list[float] = []
     capital: list[float] = []
     share_capital = closed = False

@@ -1,5 +1,5 @@
 {
-  "about": "Read by eye from the page images of the filed scans (28 December 2026). Money in pounds is value x unit. top is total_income for a bank and insurance_revenue or gross_written_premiums for an insurer; null means the statement prints no such line, so showing any figure is wrong. years are keyed by the calendar year in which the period ends. pages are 1-based scan pages: [profit and loss page(s), balance sheet page(s)] holding the figures.",
+  "about": "Read by eye from the page images of the filed scans (28 December 2026; the last three banks 30 December). Money in pounds is value x unit. top is total_income for a bank and insurance_revenue or gross_written_premiums for an insurer; null means the statement prints no such line, so showing any figure is wrong. years are keyed by the calendar year in which the period ends. pages are 1-based scan pages: [profit and loss page(s), balance sheet page(s)] holding the figures.",
   "companies": {
     "09446231": {
       "name": "Monzo Bank Limited", "basis": "FRS 101 / IFRS, statement of comprehensive income", "kind": "bank", "unit": 1000, "top": "total_income",
@@ -49,6 +49,36 @@
         "2024": {"top": 33434435, "profit_before_tax": 3563890, "net_assets": 29357460},
         "2023": {"top": 29489951, "profit_before_tax": -1071020, "net_assets": 25783571},
         "2022": {"top": 26205466, "profit_before_tax": -1525393, "net_assets": 26973091}
+      }
+    },
+    "00240822": {
+      "name": "C. Hoare & Co", "basis": "FRS 102, SI 2008/410 Schedule 2; group figures", "kind": "bank", "unit": 1000, "top": "total_income",
+      "pages": {"2026-03-31": [[49], [51]], "2025-03-31": [[42], [44]], "2024-03-31": [[44], [46]]},
+      "years": {
+        "2026": {"top": 254627, "profit_before_tax": 62186, "net_assets": 604683, "customer_deposits": 6555269},
+        "2025": {"top": 249401, "profit_before_tax": 63734, "net_assets": 558231, "customer_deposits": 6427375},
+        "2024": {"top": 271696, "profit_before_tax": 80836, "net_assets": 511668, "customer_deposits": 6096719},
+        "2023": {"top": 210468, "profit_before_tax": 67689, "net_assets": 457332, "customer_deposits": 6214358}
+      }
+    },
+    "02943300": {
+      "name": "Weatherbys Bank Limited", "basis": "FRS 102, Schedule 2; group figures; top is the line 'Operating income'; equity total has no label; 2024 deposits as restated in the 2025 accounts", "kind": "bank", "unit": 1000, "top": "total_income",
+      "pages": {"2025-12-31": [[35], [37]], "2024-12-31": [[32], [34]], "2023-12-31": [[31], [33]]},
+      "years": {
+        "2025": {"top": 91095, "profit_before_tax": 23074, "net_assets": 111114, "customer_deposits": 1905431},
+        "2024": {"top": 90426, "profit_before_tax": 24576, "net_assets": 100043, "customer_deposits": 1712310},
+        "2023": {"top": 88426, "profit_before_tax": 33085, "net_assets": 84991, "customer_deposits": 1504566},
+        "2022": {"top": 58029, "profit_before_tax": 15245, "net_assets": 62500, "customer_deposits": 1521191}
+      }
+    },
+    "07972522": {
+      "name": "Cambridge & Counties Bank Limited", "basis": "IFRS", "kind": "bank", "unit": 1000, "top": "total_income",
+      "pages": {"2025-12-31": [[55], [56]], "2024-12-31": [[65], [66]], "2023-12-31": [[68], [69]]},
+      "years": {
+        "2025": {"top": 71216, "profit_before_tax": 39671, "net_assets": 248643, "customer_deposits": 1633601},
+        "2024": {"top": 73601, "profit_before_tax": 35820, "net_assets": 240084, "customer_deposits": 1271824},
+        "2023": {"top": 76404, "profit_before_tax": 40910, "net_assets": 214778, "customer_deposits": 1155224},
+        "2022": {"top": 59252, "profit_before_tax": 28539, "net_assets": 184846, "customer_deposits": 1103256}
       }
     }
   }

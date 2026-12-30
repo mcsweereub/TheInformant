@@ -154,3 +154,15 @@ The first column below is what was recorded on 28 December. The 30 December read
 | Cornish Mutual (Schedule 3), September 2025 / 2024 / 2023 | gross premiums written, £ | 36,344,276 / 33,434,435 / 29,489,951 | same |
 | | profit before tax, £ | 4,910,280 / 3,563,890 / -1,071,020 | same |
 | | total equity, £ | 34,267,740 / 29,357,460 / 25,783,571 | same |
+
+## 9. Three more banks (30 December 2026, scan version 10)
+
+C. Hoare & Co, Weatherbys Bank and Cambridge & Counties Bank, nine filings, read by eye first (`key.json`).
+Four kinds of missed figure were found and fixed: wrapped labels, "Customers' accounts", an equity total
+with no label, and a balance sheet heading sharing its line with the running header. The income sum no
+longer counts "Total operating expenses" as one more expense. After the fixes the job reported 46 of 48
+figures right and verified, 2 flagged and none wrong. The fixes were made from these banks' own pages, so
+that isn't an estimate for an unseen bank.
+
+Checked again after merging: all 82 figures from the first five companies' 15 filings, and all 208 from 16
+ordinary companies in the research sample (32 filings), are the same as before the change.
