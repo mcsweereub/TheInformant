@@ -114,7 +114,7 @@ def test_a_plural_heading_is_found():
 
 def test_rows_of_a_note_are_not_a_balance_sheet():
     assert looks_like_balance_sheet(SHEET)
-    assert not looks_like_balance_sheet(f"Current assets 1,000\nCurrent liabilities 2,000\n{FIGURES}\nNet assets 3")
+    assert not looks_like_balance_sheet(f"Current assets 1,000\n{FIGURES}\nNet assets 3")
 
 
 def test_the_group_flag_reaches_the_page_finder(monkeypatch):

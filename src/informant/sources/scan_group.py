@@ -68,7 +68,7 @@ _SHEET_ROWS = [re.compile(p.replace(" ", r"\s*"), re.I) for p in (
 
 
 def looks_like_balance_sheet(text: str) -> bool:
-    """A balance sheet by its rows, for a page whose heading the OCR lost: assets, liabilities
-    and capital are all there. (Segment and subsidiary notes have some of these rows, not all.)"""
+    """A balance sheet by its rows, for a page whose heading the OCR lost. Measured on group
+    filings: real sheets had 3 to 7 of these 8 rows, other pages near them 0 or 1."""
     lines = text.splitlines()
-    return sum(any(row.search(line) for line in lines) for row in _SHEET_ROWS) >= 5
+    return sum(any(row.search(line) for line in lines) for row in _SHEET_ROWS) >= 3

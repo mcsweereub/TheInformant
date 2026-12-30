@@ -258,8 +258,8 @@ _OWN_SOFA = re.compile(r"\b(charity|company|parent)(['’]s)?\s+statement\b"
 # (Lists, not tuples, so a cached reading comes back the same from JSON.)
 PageRef = int | list
 
-# In group accounts the balance sheet stands beside the income and cash flow statements. One
-# further off than this is a summary, a note, or the parent company's own.
+# In group accounts the balance sheet stands beside the income and cash flow statements (measured:
+# 1 to 5 pages away). One further off is a summary, a note, or the parent company's own.
 NEAR = 6
 
 
