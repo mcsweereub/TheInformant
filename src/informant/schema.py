@@ -1115,7 +1115,7 @@ class CompanyProfile(BaseModel):
             # Total equity is shown from net_assets; some filings only tag it as equity.
             if self.sector and period.net_assets is None and period.equity is not None:
                 period.net_assets = period.equity
-                for names in (period.unverified, period.from_pages):
+                for names in (period.unverified, period.calculated, period.from_pages):
                     if "equity" in names:
                         names.append("net_assets")
         if self.sector:
