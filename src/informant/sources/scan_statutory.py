@@ -68,6 +68,9 @@ def total_income(table: Table, col: int) -> tuple[float, int] | None:
         label, value = _label(row), row.values[col][0]
         if not value:  # adds nothing; the "£000" under the years reads as a row of noughts
             continue
+        # "Total operating expenses" reads like one more expense: see if it is a total first.
+        if label.startswith("total") and _is_subtotal(value, every, decimals):
+            continue
         if _NET.match(label):
             kind = label.split()[1].rstrip("s")
             if kind in seen:  # its two sides are already counted

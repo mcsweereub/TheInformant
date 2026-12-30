@@ -74,3 +74,18 @@ def test_a_balance_sheet_heading_on_the_same_line_as_the_running_header():
     assert choose([body], "bank")["bs"] == [0]
     assert not heading("The maximum exposure to credit risk is shown by the carrying amounts in the balance sheet",
                        TOPICS["bs"])
+
+
+def test_the_income_sum_skips_a_total_of_expenses():
+    # C. Hoare & Co 2025 without its printed "Total income"
+    rows = (("Interest receivable", 397149), ("Interest payable", -182502), ("Net interest income", 214647),
+            ("Dividend income", 9621), ("Other finance income", 1), ("Fees and commissions receivable", 10858),
+            ("Fees and commissions payable", -1227), ("Net fees and commissions income", 9631),
+            ("Dealing profits", 8778), ("Other operating income", 6723),
+            ("Administrative expenses including staff costs", -172087), ("Amortisation", -8608),
+            ("Depreciation", -2750), ("Total operating expenses", -183445),
+            ("Impairment charge on loans and advances", -2222), ("Profit before taxation", 63734))
+    table = Table([(500.0, "cur")], "thousands",
+                  [Row(label, {0: (float(v), 0, f"{v:,}")}, float(y)) for y, (label, v) in enumerate(rows)],
+                  -1.0, unit_stated=True)
+    assert figures_from({"pl": table})[("total_income", "cur")].value == 249_401_000
