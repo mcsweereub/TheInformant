@@ -444,6 +444,57 @@ _NOT_STATUTORY = re.compile(r"underlying|adjust|excluding|before\s*tax(ation)?\s
 _BAD_DEBTS = re.compile(r"impairment|(credit|loan) loss|bad (and doubtful )?debts?", re.I)
 
 
+# A profit and loss account with a discontinued operation prints the profit from continuing
+# operations, the discontinued result and then the whole period's profit.
+_DISCONTINUED = re.compile(r"dis\s*continu", re.I)
+_CONTINUING = re.compile(r"(?<!dis)(?<!dis )continu(ing|ed)", re.I)
+# Where the profit and loss account ends: what follows repeats its labels over other figures.
+_PAST_PROFIT = re.compile(r"comprehensive|per\s*(ordinary\s*)?share|earnings", re.I)
+
+
+def _only_discontinued(label: str) -> bool:
+    return bool(_DISCONTINUED.search(label)) and not _CONTINUING.search(label)
+
+
+def _below(table: Table, row: Row) -> list[Row]:
+    """The rows under `row`, as far as the end of the profit and loss account."""
+    out = []
+    for r in sorted((r for r in table.rows if r.y > row.y), key=lambda r: r.y):
+        if _PAST_PROFIT.search(r.label):
+            break
+        out.append(r)
+    return out
+
+
+def _discontinued_rows(rows: list[Row]) -> list[Row]:
+    """The rows holding a discontinued operation's result. Its label may be on the line above
+    the figures, as a heading or the first half of a wrapped label."""
+    return [r for above, r in zip([None, *rows], rows, strict=False) if r.values and (
+        _only_discontinued(r.label)
+        or (above is not None and not above.values and _only_discontinued(above.label)))]
+
+
+def _whole_period_first(table: Table, rows: list[Row]) -> list[Row]:
+    """`rows` (profit after tax, best first) with the whole period's line put first, where a
+    discontinued operation comes between the first of them and it."""
+    if not rows:
+        return rows
+    below = _below(table, rows[0])
+    start = next((i for i, r in enumerate(below) if _DISCONTINUED.search(r.label)), None)
+    if start is None:
+        return rows
+    split = _discontinued_rows(below)
+    whole = [r for r in below[start:] if any(r is c for c in rows) and not any(r is d for d in split)
+             and not (_CONTINUING.search(r.label) and not _DISCONTINUED.search(r.label))
+             and not re.search(r"retained|minority|non\s*controlling", r.label, re.I)]
+    if not whole:
+        return rows
+    # The last one: under a "Discontinued operations" heading a plain "Loss for the year" may
+    # come first. "Attributable to owners" lines only where there is no total.
+    best = ([r for r in whole if not re.search("attributable", r.label, re.I)] or whole)[-1]
+    return [best, *(r for r in rows if r is not best)]
+
+
 def pick(table: Table, figure: str) -> list[Row]:
     """Rows whose label matches, best pattern first, top of page first."""
     hits = []
@@ -451,6 +502,8 @@ def pick(table: Table, figure: str) -> list[Row]:
         for row in table.rows:
             label = clean_label(row.label)
             if row.values and pattern.search(label) and not _NOT_STATUTORY.search(label):
+                if figure == "profit_after_tax" and _only_discontinued(label):
+                    continue  # one part of the year's profit
                 if figure == "profit_before_tax" and re.search(r"policy\s*holder", label, re.I):
                     continue  # includes policyholders' tax, yet still adds up with the total tax
                 if figure == "total_income" and re.search(r"operating\s*income", label, re.I) \
@@ -463,7 +516,7 @@ def pick(table: Table, figure: str) -> list[Row]:
     for _, _, row in hits:  # a row matched by two patterns counts once
         if not any(row is r for r in out):
             out.append(row)
-    return out
+    return _whole_period_first(table, out) if figure == "profit_after_tax" else out
 
 
 @dataclass
@@ -524,7 +577,21 @@ def figures_from(tables: dict[str, Table]) -> dict[tuple[str, str], Figure]:
                 if calculated:
                     out[(name, slot)].checks.append(_CALCULATED_CHECK[name])
     _check(tables, out)
+    _doubt_continuing(tables, out)
     return out
+
+
+def _doubt_continuing(tables: dict[str, Table], figs: dict[tuple[str, str], Figure]) -> None:
+    """A continuing operations line, with a discontinued result under it and no line for the
+    whole period read: it isn't the year's profit, whatever adds up to it."""
+    pl = tables.get("pl")
+    rows = pick(pl, "profit_after_tax") if pl is not None else []
+    if not rows or not _CONTINUING.search(rows[0].label) or _DISCONTINUED.search(rows[0].label):
+        return
+    for r in _discontinued_rows(_below(pl, rows[0])):
+        for year in ("cur", "prior"):
+            if ("profit_after_tax", year) in figs and _value(pl, r, year):
+                figs[("profit_after_tax", year)].unsure = True
 
 
 _CALCULATED_CHECK = {"total_income": "calculated income less charges = profit before tax",
@@ -605,16 +672,19 @@ def _check(tables: dict[str, Table], figs: dict[tuple[str, str], Figure]) -> Non
                     f.checks.append("net assets = total equity")
                 else:
                     f.failed.append("net assets != total equity")
-        # Profit before tax + tax = profit for the year.
+        # Profit before tax + tax (+ any discontinued operation) = profit for the year.
         if pl is not None and ("profit_before_tax", year) in figs and ("profit_after_tax", year) in figs:
             tax_rows = [r for r in pl.rows if re.search(r"\btax(ation)?\b", r.label, re.I)
-                        and not re.search(r"before|after", r.label, re.I)]
+                        and not re.search(r"before|after", r.label, re.I)
+                        and not _only_discontinued(r.label)]
             pbt_row, pat_row = pick(pl, "profit_before_tax")[0], pick(pl, "profit_after_tax")[0]
             pbt, pat = _value(pl, pbt_row, year), _value(pl, pat_row, year)
+            between = [r for r in sorted(pl.rows, key=lambda r: r.y) if pbt_row.y < r.y < pat_row.y]
+            discontinued = sum(_value(pl, r, year) or 0.0 for r in _discontinued_rows(between))
             for tr in tax_rows:
                 tax = _value(pl, tr, year)
                 if None not in (pbt, pat, tax) and tr.y > pbt_row.y and \
-                        (close(pbt + tax, pat) or close(pbt - tax, pat)):
+                        (close(pbt + tax + discontinued, pat) or close(pbt - tax + discontinued, pat)):
                     figs[("profit_before_tax", year)].checks.append("PBT + tax = PAT")
                     figs[("profit_after_tax", year)].checks.append("PBT + tax = PAT")
                     break
