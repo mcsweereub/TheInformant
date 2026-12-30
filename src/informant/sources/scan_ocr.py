@@ -90,6 +90,13 @@ class ScanPdf:
         return img.crop((0, 0, cut, img.height) if side == 0 else (cut, 0, img.width, img.height))
 
 
+def quick_size(img: Image.Image) -> Image.Image:
+    """The page small enough for a quick read. A sideways page keeps print as large as an upright
+    one: at the same width its small print can't be read (measured: DFS Furniture 2021 and 2022,
+    whose group balance sheets were missed for want of figures or "Total equity")."""
+    return resize_width(img, round(QUICK_WIDTH * max(1.0, img.width / img.height)))
+
+
 def resize_width(img: Image.Image, width: int) -> Image.Image:
     if img.width <= width:
         return img
@@ -201,8 +208,9 @@ TOPICS = {
 }
 MUST = {
     "pl": re.compile(r"(turnover|revenue|sales|total income|interest income).*\n(.*\n)*.*before (income )?tax", re.I),
-    "bs": re.compile(r"net (\(?liabilities\)?/)?assets|net \(?liabilities|total equity"
-                     r"|shareholders['’]? (funds|deficit)", re.I),
+    # Spaces are optional: a quick read runs small print together ("Totalequity").
+    "bs": re.compile(r"net ?(\(?liabilities\)?/)?assets|net ?\(?liabilities|total ?equity"
+                     r"|shareholders['’]? ?(funds|deficit)", re.I),
     "cf": re.compile(r"cash (and cash equivalents|at bank)", re.I),
     "sofa": re.compile(r"total (income|incoming)", re.I),
 }
@@ -353,7 +361,7 @@ def find_pages(pdf: ScanPdf, workers: int, sector: str | None = None,
     pytesseract.pytesseract.tesseract_cmd = tesseract_path()
 
     def read(img: Image.Image, invert: bool) -> str:
-        img = resize_width(img, QUICK_WIDTH)
+        img = quick_size(img)
         if invert:
             mask = dark_mask(img)
             if mask is None:

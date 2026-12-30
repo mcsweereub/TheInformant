@@ -17,6 +17,13 @@ import httpx
 sys.dont_write_bytecode = True  # don't write into the research folder
 
 
+def refused(response: httpx.Response) -> None:
+    """Asked too fast, the site refuses pages; fetch.accounts_rows would take that for a company
+    with no accounts."""
+    if response.status_code in (403, 429):
+        sys.exit(f"Companies House refused a page ({response.status_code}). Wait a few minutes, then run this again.")
+
+
 def main() -> None:
     sample, out, only = Path(sys.argv[1]), Path(sys.argv[2]), set(sys.argv[3:])
     sys.path.insert(0, str(sample.parent / "bench"))
@@ -25,7 +32,7 @@ def main() -> None:
     companies = []
     for name in ("sample.json", "holdout.json"):
         companies += json.loads((sample / name).read_text(encoding="utf-8"))["accepted"]
-    with httpx.Client(headers=UA, timeout=180, follow_redirects=True) as client:
+    with httpx.Client(headers=UA, timeout=180, follow_redirects=True, event_hooks={"response": [refused]}) as client:
         for c in companies:
             number = c["number"]
             if only and number not in only:

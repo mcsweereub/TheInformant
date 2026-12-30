@@ -18,6 +18,13 @@ import httpx
 sys.dont_write_bytecode = True  # don't write into the research folder
 
 
+def refused(response: httpx.Response) -> None:
+    """Asked too fast, the site refuses pages; fetch.accounts_rows would take that for a company
+    with no accounts."""
+    if response.status_code in (403, 429):
+        sys.exit(f"Companies House refused a page ({response.status_code}). Wait a few minutes, then run this again.")
+
+
 def main() -> None:
     sample, data, wanted = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])
     listed = Path(sys.argv[4]) if len(sys.argv) > 4 else sample / "candidates.json"
@@ -34,7 +41,7 @@ def main() -> None:
     target = data / "fresh.json"
     state = json.loads(target.read_text(encoding="utf-8")) if target.exists() else {"accepted": [], "skipped": []}
     done = {c["number"] for c in state["accepted"] + state["skipped"]}
-    with httpx.Client(headers=UA, timeout=180, follow_redirects=True) as client:
+    with httpx.Client(headers=UA, timeout=180, follow_redirects=True, event_hooks={"response": [refused]}) as client:
         for c in candidates:
             if len(state["accepted"]) >= wanted:
                 break

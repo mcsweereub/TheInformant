@@ -1,10 +1,13 @@
 """Run the scanned-accounts reader over downloaded filings, caching every OCR read.
 
     uv run --extra scan python scripts/side_by_side/run.py SAMPLE_DIR DATA_DIR OUT.json [NUMBER ...]
+        [--code DIR] [--part K/N] [--workers W]
 
 SAMPLE_DIR is claude-config/research/pdf-accounts/sample; DATA_DIR holds sample/<number>/*.pdf
 (see fetch.py). Reads are cached by the picture's content in DATA_DIR/ocr-cache, so only the
-first run is slow and a second run shows just what the parsing rules changed.
+first run is slow and a second run shows just what the parsing rules changed. --part 1/3 takes every
+third company, so three processes can share a list (give each its own OUT.json, and about a third
+of the processor's cores as --workers).
 """
 
 from __future__ import annotations
@@ -30,6 +33,15 @@ if "--code" in sys.argv:
 from informant.sectors import sector_of
 from informant.sources import scan_backfill as back
 from informant.sources import scan_ocr as ocr
+
+
+def option(name: str) -> str | None:
+    if name not in sys.argv:
+        return None
+    at = sys.argv.index(name)
+    value = sys.argv[at + 1]
+    del sys.argv[at:at + 2]
+    return value
 
 
 def key_of(img, tag: str) -> str:
@@ -93,9 +105,13 @@ def companies(sample: Path) -> list[dict]:
 
 
 def main() -> None:
+    part, workers = option("--part"), option("--workers")
     sample, data, target, only = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]), set(sys.argv[4:])
     cache_ocr(data)
     chosen = [c for c in companies(sample) if not only or c["number"] in only]
+    if part:
+        k, n = map(int, part.split("/"))
+        chosen = chosen[k - 1::n]
     out, start = {}, time.time()
     for n, company in enumerate(chosen, 1):
         number = company["number"]
@@ -107,7 +123,8 @@ def main() -> None:
             if hasattr(filing, "group"):  # not in a saved copy from before it was added
                 filing.group = "group" in f["description"].lower()
             filings.append(filing)
-        periods, notes = back.backfill(filings, cache=memory, sector=sector_of(company["sic"]))
+        periods, notes = back.backfill(filings, cache=memory, sector=sector_of(company["sic"]),
+                                       workers=int(workers) if workers else None)
         out[number] = {"periods": periods, "notes": notes,
                        "filings": {k.split("#")[0]: v for k, v in memory.data.items()}}
         print(f"{n}/{len(chosen)} {number} {time.time() - start:.0f}s", flush=True)

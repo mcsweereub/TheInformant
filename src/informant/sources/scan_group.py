@@ -59,7 +59,8 @@ def page_owner(heading: str, text: str) -> str | None:
     return "company" if _SHEET_HEADING.search(heading) and _EXEMPTION.search(text) else None
 
 
-_SHEET_ROWS = [re.compile(p, re.I) for p in (
+# Spaces are optional: a quick read runs small print together ("Non-currentassets").
+_SHEET_ROWS = [re.compile(p.replace(" ", r"\s*"), re.I) for p in (
     r"^\W*(total )?current assets", r"^\W*(total )?(non-?current|fixed) assets", r"^\W*(total )?current liabilities",
     r"^\W*total assets\b", r"^\W*(total )?(non-?current|total) liabilities", r"^\W*creditors\b",
     r"^\W*net (assets|liabilities|current)", r"^\W*(total equity|share(holders\W* funds| capital))")]

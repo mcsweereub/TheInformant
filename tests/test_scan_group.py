@@ -8,7 +8,7 @@ from PIL import Image
 
 from informant.sources import scan_backfill
 from informant.sources.scan_group import looks_like_balance_sheet, page_owner
-from informant.sources.scan_ocr import Word, choose, is_unsure
+from informant.sources.scan_ocr import MUST, QUICK_WIDTH, Word, choose, is_unsure, quick_size
 
 FIGURES = "\n".join(f"Row {n},000 {n + 1},000" for n in range(10, 30))
 SHEET = f"Non-current assets\nCurrent assets\nTotal assets\nCurrent liabilities\nTotal liabilities\n{FIGURES}\n" \
@@ -140,3 +140,22 @@ def test_a_figure_from_an_unsure_page_is_never_verified(monkeypatch):
         return scan_backfill.passed(got)
 
     assert net(7) and not net([7, None, True])
+
+
+def test_words_run_together_by_a_quick_read_still_count():
+    # as in DFS Furniture's 2022 accounts: "Totalequity", "Non-currentassets"
+    assert MUST["bs"].search("Totalequity 268.9 284.5") and MUST["bs"].search("Netassets 237.1 268.9")
+    assert looks_like_balance_sheet("Non-currentassets\nCurrentassets\nTotalassets 9\nCurrentliabilities\nNetassets 3")
+
+
+def test_a_sideways_pages_print_is_kept_as_large_as_an_upright_ones():
+    upright, sideways = quick_size(Image.new("L", (2500, 3500))), quick_size(Image.new("L", (3500, 2500)))
+    assert upright.width == QUICK_WIDTH and sideways.width == round(QUICK_WIDTH * 1.4)
+    assert quick_size(Image.new("L", (800, 600))).width == 800  # never enlarged
+
+
+def test_a_charitys_statement_of_activities_places_its_balance_sheet_too():
+    texts = [OTHER] * 40
+    texts[8] = f"Consolidated Statement of Financial Activities\nTotal income\n{FIGURES}"
+    texts[9], texts[30] = f"Balance sheet\n{SHEET}", f"Balance sheet\n{FIGURES}\n{SHEET}"
+    assert choose(texts)["bs"][0] == 9
