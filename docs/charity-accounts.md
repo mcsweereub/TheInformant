@@ -97,8 +97,12 @@ Faults found and fixed:
 
 The 2021 filing has no "net income/(expenditure)" line. It prints "Net movement in funds before
 other recognised gains" (431,781), a deficit, equal to income 4,584,421 less expenditure
-5,016,202 (read by eye, page 54). Scan version 10 reads it. The 2022 filing restates 2021 as
-165,448, and the restated figure is still the one shown.
+5,016,202 (read by eye, page 54), with only a fixed asset revaluation gain below it. Scan version
+10 reads it. The 2022 filing restates 2021 as 165,448, and that is still the figure shown: it has
+new comparatives and counts 597,617 of revaluation and investment gains above its net line (page
+59). So the restatement does not confirm (431,781); the 2021 statement's arithmetic and layout do.
+
+All ten filings were read again with scan version 10: the same 22 figures, none unverified.
 
 To repeat it (no key needed; `bench-data/` is gitignored; reading takes about 20 minutes):
 
