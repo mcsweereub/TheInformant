@@ -318,7 +318,8 @@ def fetch_financials(client: CompaniesHouseClient, number: str, cache=None,
             try:
                 result._scanned.append(ScannedFiling(
                     date.fromisoformat(made_up[:10]), item.get("date"),
-                    url or meta_url, meta_url, esef))
+                    url or meta_url, meta_url, esef,
+                    "type-group" in (item.get("description") or "")))
             except ValueError:
                 pass  # no usable year end: the figures couldn't be dated
         if not periods:

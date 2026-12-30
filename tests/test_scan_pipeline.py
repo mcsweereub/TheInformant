@@ -167,7 +167,7 @@ def test_backfill_survives_a_bad_filing_and_reuses_its_cache(monkeypatch, tmp_pa
             self.year = int(data)
 
     monkeypatch.setattr(scan_backfill, "ScanPdf", Pdf)
-    monkeypatch.setattr(scan_backfill, "find_pages", lambda pdf, workers, sector: {})
+    monkeypatch.setattr(scan_backfill, "find_pages", lambda pdf, workers, sector, group: {})
     monkeypatch.setattr(scan_backfill, "read_filing", lambda pdf, pages, engine, sector: {
         "currency": "GBP", "readings": {"net_assets/cur": reading(pdf.year * 1.0),
                                         "net_assets/prior": reading(pdf.year - 1.0)}})
@@ -213,7 +213,7 @@ def test_backfill_releases_the_second_engine(monkeypatch, stopped):
     monkeypatch.setattr(scan_ocr, "_rapid", None)
     monkeypatch.setattr(scan_backfill, "rapid_available", lambda: True)
     monkeypatch.setattr(scan_backfill, "ScanPdf", lambda data: None)
-    monkeypatch.setattr(scan_backfill, "find_pages", lambda pdf, workers, sector: {})
+    monkeypatch.setattr(scan_backfill, "find_pages", lambda pdf, workers, sector, group: {})
     monkeypatch.setattr(scan_backfill, "read_filing", read)
     filings = [Filing(date(y, 12, 31), None, "u", "m", lambda: b"") for y in (2024, 2023)]
     with pytest.raises(KeyboardInterrupt) if stopped else nullcontext():

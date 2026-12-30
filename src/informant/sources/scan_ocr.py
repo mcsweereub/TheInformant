@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from PIL import Image, ImageFilter, ImageOps
 
 from .accounts_pdf import tesseract_path
+from .scan_group import looks_like_balance_sheet, page_owner, says_group
 from .scan_spread import gutter, own_page, owner
 
 # One thread per Tesseract process; pages run in parallel instead.
@@ -87,6 +88,13 @@ class ScanPdf:
         if cut is None:
             return None
         return img.crop((0, 0, cut, img.height) if side == 0 else (cut, 0, img.width, img.height))
+
+
+def quick_size(img: Image.Image) -> Image.Image:
+    """The page small enough for a quick read. A sideways page keeps print as large as an upright
+    one: at the same width its small print can't be read (measured: DFS Furniture 2021 and 2022,
+    whose group balance sheets were missed for want of figures or "Total equity")."""
+    return resize_width(img, round(QUICK_WIDTH * max(1.0, img.width / img.height)))
 
 
 def resize_width(img: Image.Image, width: int) -> Image.Image:
@@ -190,18 +198,19 @@ def rapid_words(img: Image.Image) -> list[Word]:
 
 _NUMBER = re.compile(r"\(?\d{1,3}(?:[,.]\d{3})+\)?|\(?\d{3,}\)?")
 TOPICS = {
-    "pl": re.compile(r"(income statement|profit and loss|statement of (\w+ )?(comprehensive income|profit or loss"
+    "pl": re.compile(r"(income statement|profit and loss|statements? of (\w+ )?(comprehensive income|profit or loss"
                      r"|income))", re.I),
-    # "posi": a large heading can lose its last letters to OCR (measured: Monzo 2024).
-    "bs": re.compile(r"(balance sheet|statement of financial posi)", re.I),
-    "cf": re.compile(r"(cash ?flow statement|statement of cash ?flows)", re.I),
+    # "statements": the group's and company's in one table. "posi": a large heading can lose its last letters to OCR (measured: Monzo 2024).
+    "bs": re.compile(r"(balance sheet|statements? of financial posi)", re.I),
+    "cf": re.compile(r"(cash ?flow statement|statements? of cash ?flows)", re.I),
     # A charity's. "activit": as above, a large heading can lose its last letters.
     "sofa": re.compile(r"statement of (the )?financial ?acti", re.I),
 }
 MUST = {
     "pl": re.compile(r"(turnover|revenue|sales|total income|interest income).*\n(.*\n)*.*before (income )?tax", re.I),
-    "bs": re.compile(r"net (\(?liabilities\)?/)?assets|net \(?liabilities|total equity"
-                     r"|shareholders['’]? (funds|deficit)", re.I),
+    # Spaces are optional: a quick read runs small print together ("Totalequity").
+    "bs": re.compile(r"net ?(\(?liabilities\)?/)?assets|net ?\(?liabilities|total ?equity"
+                     r"|shareholders['’]? ?(funds|deficit)", re.I),
     "cf": re.compile(r"cash (and cash equivalents|at bank)", re.I),
     "sofa": re.compile(r"total (income|incoming)", re.I),
 }
@@ -244,77 +253,122 @@ _OWN_SOFA = re.compile(r"\b(charity|company|parent)(['’]s)?\s+statement\b"
                        r"|activit\w*\W+(for\s+)?(the\s+)?(charity|company|parent)\b", re.I)
 
 
-# A page to read: its 0-based number, or [number, side, unsure] for half of a sideways page.
+# A page to read: its 0-based number, or [number, side, unsure]. `side` is 0 or 1 for half of a
+# sideways page, None for a whole page; unsure means it may not be the group's own statement.
 # (Lists, not tuples, so a cached reading comes back the same from JSON.)
 PageRef = int | list
 
+# In group accounts the balance sheet stands beside the income and cash flow statements (measured:
+# 1 to 5 pages away). One further off is a summary, a note, or the parent company's own.
+NEAR = 6
+
+
+def is_unsure(ref: PageRef) -> bool:
+    return not isinstance(ref, int) and bool(ref[2])
+
 
 def choose(texts: list[str], sector: str | None = None,
-           units: list[tuple[int, int | None]] | None = None) -> dict[str, list[PageRef]]:
+           units: list[tuple[int, int | None]] | None = None, group: bool = False) -> dict[str, list[PageRef]]:
     """For each statement, up to three candidate pages, best first. `units` says what each text
-    is: (page number, None) for a whole page, (page number, 0 or 1) for one half of it.
+    is: (page number, None) for a whole page, (page number, 0 or 1) for one half of it. `group`:
+    Companies House lists these as group accounts (otherwise the headings decide).
 
     A half headed as the company's or charity's is never taken in group accounts. Where both
-    halves hold the same statement and neither heading says whose it is, both are unsure."""
+    halves hold the same statement and neither heading says whose it is, both are unsure.
+    A whole page that is the parent company's comes last in group accounts, and is unsure; so is
+    a balance sheet far from the other statements (see NEAR), or a plain-headed one when no
+    other statement was found."""
     units = units or [(i, None) for i in range(len(texts))]
-    chosen: dict[str, list[PageRef]] = {}
     must = {**MUST, "pl": SECTOR_PL.get(sector, MUST["pl"])}
     headings = {topic: [heading(t, pattern) for t in texts] for topic, pattern in TOPICS.items()}
-    group_accounts = any(h and owner(h) == "group" for found in headings.values() for h in found)
-    charity = False
-    for topic in TOPICS:
+    figures = [len(_NUMBER.findall(t)) for t in texts]
+    # Sideways halves and charities are judged by any heading that says group, as was measured.
+    group_accounts = group or any(h and owner(h) == "group" for found in headings.values() for h in found)
+    # Whole pages more strictly. A subsidiary's own accounts can have its parent's group accounts
+    # attached (measured: 00876412), so its own statements coming well before settle it.
+    stated = [(units[i][0], says_group(h)) for topic in TOPICS for i, h in enumerate(headings[topic])
+              if h and figures[i] >= 12 and must[topic].search(texts[i])]
+    first = min((n for n, theirs in stated if theirs), default=None)
+    group_pages = group or (first is not None and not any(n < first - NEAR for n, theirs in stated if not theirs))
+    attached = first is not None and not group_pages
+    # A charity has no profit and loss account to read, even if its statement can't be used: a
+    # summary elsewhere would put its income under "turnover".
+    charity = not sector and any(
+        h and figures[i] >= 12 and not re.search(r"notes? to|contents|continued|comparative|prior (year|period)", h, re.I)
+        for i, h in enumerate(headings["sofa"]))
+
+    def ranked(topic: str, beside_pages: list[int]) -> list[tuple[int, PageRef]]:
+        """[(which text, the page)]. `beside_pages`: where the group's other statements are, if known."""
         found = headings[topic]
         scored = []
         for i, t in enumerate(texts):
             h = found[i]
-            if not h or re.search(r"notes? to|contents|continued", h, re.I):
+            if h and re.search(r"notes? to|contents|continued", h, re.I):
                 continue
             number, side = units[i]
+            away = min((abs(number - p) for p in beside_pages), default=0)
+            if not h and not (topic == "bs" and beside_pages and side is None and away <= NEAR
+                              and looks_like_balance_sheet(t)):
+                continue  # a heading OCR lost is forgiven only right beside the other statements
+            h = h or ""
             # Last year's statement printed on its own would be taken for this year's.
             if topic == "sofa" and re.search(r"comparative|prior (year|period)", h, re.I):
                 continue
-            whose = beside = None
-            if topic == "sofa":
-                charity = charity or len(_NUMBER.findall(t)) >= 12
-                # In group accounts only the consolidated statement, even on a whole page.
-                if group_accounts and owner(h) != "group" and _OWN_SOFA.search(h):
-                    continue
+            # In group accounts only the consolidated statement, even on a whole page.
+            if topic == "sofa" and group_accounts and owner(h) != "group" and _OWN_SOFA.search(h):
+                continue
+            unsure = False
+            whose = 1  # 2 the group's, 0 the company's own
             if side is not None:
-                whose = owner(h)
+                mine = owner(h)
                 # the other half's heading, if it holds the same statement
                 beside = next((found[j] for j, u in enumerate(units) if u == (number, 1 - side)), None)
                 # Never the company's in group accounts, nor the plain half next to the group's.
-                if (topic != "sofa" and whose == "company" and group_accounts) or (whose is None and beside and owner(beside) == "group"):
+                if (topic != "sofa" and mine == "company" and group_accounts) \
+                        or (mine is None and beside and owner(beside) == "group"):
                     continue
-            figures = len(_NUMBER.findall(t))
-            if figures < 12:
+                unsure = mine is None and beside is not None and owner(beside) is None
+            elif group_pages and topic != "sofa":
+                whose = {"group": 2, "company": 0}.get(page_owner(h, t), 1)
+                # A plain heading with no other statement to place it by could be anyone's.
+                unsure = whose == 0 or away > NEAR or (topic == "bs" and whose == 1 and not beside_pages)
+            elif attached and topic != "sofa" and says_group(h):
+                whose, unsure = 0, True  # the parent's group, not this company
+            if figures[i] < 12:
                 continue
-            ref: PageRef = number
-            if side is not None:
-                ref = [number, side, whose is None and beside is not None and owner(beside) is None]
+            ref: PageRef = number if side is None and not unsure else [number, side, unsure]
             fits = 2 if must[topic].search(t) else 0
             # A bank's or insurer's statutory balance sheet may print no equity total. It still
             # comes after a page that does: a summary of several years often leaves it out.
             if not fits and sector and topic == "bs" and re.search("total liabilities", t, re.I):
                 fits = 1
-            scored.append((not restatement_note(h, t), fits,
-                           2 if _GROUP.search(h) else 1, figures, i, ref))
-        scored.sort(key=lambda s: s[:5], reverse=True)
+            judged = group_pages and side is None and topic != "sofa"
+            scored.append((whose > 0, not restatement_note(h, t), fits, away <= NEAR,
+                           whose == 2 if judged else bool(_GROUP.search(h)), figures[i], i, ref))
+        scored.sort(key=lambda s: s[:7], reverse=True)
         if topic == "sofa" and group_accounts:
-            if any(s[2] == 2 for s in scored):
-                scored = [s for s in scored if s[2] == 2]
+            if any(s[4] for s in scored):
+                scored = [s for s in scored if s[4]]
             elif len(scored) > 1:  # two statements, neither saying it is the group's
-                scored = [(*s[:-1], [s[-1], None, True] if isinstance(s[-1], int) else s[-1])
-                          for s in scored]
-        chosen[topic] = [s[-1] for s in scored[:3]]
-    # A charity has no profit and loss account to read, even if its statement can't be used: a
-    # summary elsewhere would put its income under "turnover".
-    if charity and not sector:
-        chosen["pl"] = []
-    return chosen
+                scored = [(*s[:-1], [s[-1], None, True] if isinstance(s[-1], int) else s[-1]) for s in scored]
+        return [(s[-2], s[-1]) for s in scored[:3]]
+
+    chosen = {topic: [] if topic == "pl" and charity else ranked(topic, []) for topic in ("pl", "cf", "sofa")}
+    # Only statements that may be the group's own say where its balance sheet should be, and not a
+    # "detailed profit and loss account", which is printed at the very end.
+    anchors = []
+    for topic, found in chosen.items() if group_pages else ():
+        sure = [(i, ref) for i, ref in found if not is_unsure(ref)
+                and not re.search("detailed", headings[topic][i] or "", re.I)]
+        full = [(i, ref) for i, ref in sure if must[topic].search(texts[i])]
+        theirs = [(i, ref) for i, ref in full if says_group(headings[topic][i] or "")]
+        anchors += [units[i][0] for i, _ in theirs or full or sure[:1]]
+    chosen["bs"] = ranked("bs", anchors)
+    return {topic: [ref for _, ref in chosen[topic]] for topic in TOPICS}
 
 
-def find_pages(pdf: ScanPdf, workers: int, sector: str | None = None) -> dict[str, list[PageRef]]:
+def find_pages(pdf: ScanPdf, workers: int, sector: str | None = None,
+               group: bool = False) -> dict[str, list[PageRef]]:
     """A quick read of every page. Note the measured code uses Tesseract's default page
     segmentation (psm 3) here, not psm 6."""
     import pytesseract
@@ -322,7 +376,7 @@ def find_pages(pdf: ScanPdf, workers: int, sector: str | None = None) -> dict[st
     pytesseract.pytesseract.tesseract_cmd = tesseract_path()
 
     def read(img: Image.Image, invert: bool) -> str:
-        img = resize_width(img, QUICK_WIDTH)
+        img = quick_size(img)
         if invert:
             mask = dark_mask(img)
             if mask is None:
@@ -356,9 +410,11 @@ def find_pages(pdf: ScanPdf, workers: int, sector: str | None = None) -> dict[st
             for side, text in parts:
                 units.append((number, side))
                 texts.append(text)
-        chosen = choose(texts, sector, units)
-        if not chosen["pl"] or not chosen["bs"]:  # white-on-black headings? look again
-            again = list(pool.map(inverted, units))
-            second = choose([b or a for a, b in zip(texts, again, strict=True)], sector, units)
-            chosen = {k: chosen[k] or second[k] for k in chosen}
+        chosen = choose(texts, sector, units, group)
+        if any(not chosen[k] or is_unsure(chosen[k][0]) for k in ("pl", "bs")):
+            again = list(pool.map(inverted, units))  # white-on-black headings? look again
+            second = choose([b or a for a, b in zip(texts, again, strict=True)], sector, units, group)
+            for k, refs in second.items():
+                if refs and (not chosen[k] or is_unsure(chosen[k][0]) and not is_unsure(refs[0])):
+                    chosen[k] = refs
     return chosen
