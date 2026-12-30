@@ -129,7 +129,7 @@ TOPICS: dict[str, tuple[re.Pattern[str], bool]] = {
     # The note naming the parent(s) whose group accounts include the company. It is running
     # text near the back, usually with no heading of its own.
     "group_parent": (GROUP_NOTE, False),
-    "auditor": (re.compile(r"independent auditors?['’]? report", re.I), False),
+    "auditor": (re.compile(r"independent auditor['’]?s?['’]? report", re.I), False),  # auditor('s|s') report
     # Where a report says what is particular to the company, in its own terms.
     "strategy": (re.compile(r"(our strategy|business model|strategic report|review of the business|"
                             r"business review)", re.I), False),
@@ -171,8 +171,10 @@ def _title_hit(text: str, pattern: re.Pattern[str]) -> bool:
 def _looks_like_contents(text: str) -> bool:
     """A contents page names every statement next to a page number."""
     # group_parent is left out: it is a sentence in a note, never a line of a contents list.
+    # The auditor's report counts only on a short line of its own: ordinary pages refer to it.
     hits = sum(1 for topic, (pattern, _) in TOPICS.items()
-               if topic != "group_parent" and pattern.search(text))
+               if topic != "group_parent"
+               and (_title_hit(text, pattern) if topic == "auditor" else pattern.search(text)))
     return hits >= 4 and _figures(text) < 60
 
 
@@ -199,7 +201,14 @@ def select_pages(texts: list[str], *, figure_pages: int = 6, other_pages: int = 
             continue
         best: tuple[float, int] | None = None
         for i, text in enumerate(texts):
-            if not text or not pattern.search(text) or _looks_like_contents(text):
+            if not text or not pattern.search(text):
+                continue
+            if topic == "auditor":
+                # The opinion names every statement, so it can look like a contents page; what
+                # it says tells them apart. A titled contents page is never the report.
+                if _is_contents(text) or (_looks_like_contents(text) and not _AUDIT_BODY.search(text)):
+                    continue
+            elif _looks_like_contents(text):
                 continue
             if (needs_figures or topic in TITLE_TOPICS) and not _title_hit(text, pattern):
                 continue
