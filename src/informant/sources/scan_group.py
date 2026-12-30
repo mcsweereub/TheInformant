@@ -19,7 +19,7 @@ _COMPANY_HEADING = re.compile(
     rf"|{_SHEET}\w*[\s:–—(-]*(of |for )?(the )?(parent|company|charity)\b(?! (number|no|reg|limited|ltd))", re.I)
 # Nor is "Foo Group Limited balance sheet" the group's: that is only a name. "Consolidated and Society
 # balance sheets" (or Academy Trust, LLP...) is one page with columns for both.
-_GROUP_HEADING = re.compile(rf"\b(consolidated|group)['’]?s?( (and|&) (the )?((?!limited|ltd|plc)\w+ ){{0,2}}(?!limited|ltd|plc)\w+)?['’]?s?[\s:–—-]*{_ANY}"
+_GROUP_HEADING = re.compile(rf"\b(consolidated|group)['’]?s?(\W+(and|&)\W+((?!limited|ltd|plc)\w+\W+){{0,3}}(?!limited|ltd|plc)\w+)?['’]?s?[\s:–—-]*{_ANY}"
                             rf"|{_ANY}[\w ]*[\s:–—(-]*((of|for) the group\b|consolidated\b)", re.I)
 # Said on or under the company's own balance sheet: it needn't print its own profit and loss account.
 _EXEMPTION = re.compile(

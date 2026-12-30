@@ -81,6 +81,7 @@ def test_companies_house_can_say_it_is_a_group_when_no_heading_does():
     ("Group and company balance sheets", "group"),
     ("Balance sheet\nGroup Company", "group"),
     ("Consolidated and Society balance sheets", "group"),
+    ("Consolidated and \u2018Society balance sheets", "group"),
     ("Group and Academy Trust balance sheets", "group"),
     ("Foo Group and Sons Limited company balance sheet", "company"),
     ("Company balance sheet", "company"),
