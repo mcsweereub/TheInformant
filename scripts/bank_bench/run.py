@@ -20,7 +20,7 @@ from informant.sources.scan_backfill import Filing, backfill
 
 # From the SIC codes on each Companies House record (sector_of in informant.sectors).
 SECTORS = {"09446231": "bank", "00068835": "bank", "01179980": "insurer", "00006369": "insurer",
-           "00078768": "insurer"}
+           "00078768": "insurer", "00240822": "bank", "02943300": "bank", "07972522": "bank"}
 
 
 class FileCache:
