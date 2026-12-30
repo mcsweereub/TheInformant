@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
 from .sectors import NOT_APPLICABLE, Sector, sector_of
 
-SCHEMA_VERSION = "0.23.0"
+SCHEMA_VERSION = "0.24.0"
 
 SourceName = Literal[
     "companies_house",
@@ -30,6 +30,9 @@ SourceName = Literal[
     "jobs",
     "llm_extraction",
     "gleif",
+    "sec",
+    "esef_index",
+    "brreg",
     "contracts_finder",
     "find_a_tender",
     "dns",
@@ -729,6 +732,61 @@ class LeiEntity(BaseModel):
     name: str
     country: str | None = None  # of its legal address
     company_number: str | None = None  # when registered at Companies House
+    # Otherwise its number on its own register, and GLEIF's code for that register (RA...).
+    register_number: str | None = None
+    registration_authority: str | None = None
+
+
+class ParentRef(BaseModel):
+    """An overseas parent, and which record named it."""
+
+    name: str
+    country: str  # two-letter code
+    relation: str  # e.g. "smallest group in the accounts note"
+    lei: str | None = None
+    register_number: str | None = None
+    registration_authority: str | None = None
+
+
+class GroupYear(BaseModel):
+    """One year of a parent's consolidated accounts: the whole GROUP's figures, never this
+    company's. Full units of `currency`; not converted."""
+
+    parent_name: str
+    period_end: date
+    currency: str
+    standard: str  # "US GAAP", "IFRS" or "Norwegian GAAP"
+    scope: Literal["group"] = "group"
+    turnover: float | None = None
+    operating_profit: float | None = None
+    profit_before_tax: float | None = None
+    profit_after_tax: float | None = None
+    total_equity: float | None = None
+    total_assets: float | None = None
+    cash: float | None = None
+    concepts: dict[str, str] = Field(default_factory=dict)  # figure -> the source's own name for it
+    source_url: str | None = None
+
+
+class GroupDocument(BaseModel):
+    title: str
+    url: str
+    period_end: date | None = None
+
+
+class OverseasParentAccounts(Sourced):
+    """The consolidated accounts of the company's overseas parent (SEC, filings.xbrl.org or
+    Norway's register). Everything here is about the parent's group."""
+
+    # None: no overseas parent is known. "unchecked": a source couldn't be asked.
+    status: Literal["found", "not_found", "unchecked"] | None = None
+    parent: ParentRef | None = None
+    matched_name: str | None = None  # as the source that had the accounts names it
+    years: list[GroupYear] = Field(default_factory=list)  # newest first
+    documents: list[GroupDocument] = Field(default_factory=list)  # annual reports, to read
+    register_url: str | None = None
+    ambiguous: list[str] = Field(default_factory=list)  # look-alikes, none of them chosen
+    notes: list[str] = Field(default_factory=list)
 
 
 class LegalEntity(Sourced):
@@ -986,6 +1044,7 @@ class CompanyProfile(BaseModel):
     customers: list[Customer] = Field(default_factory=list)
     hiring: Hiring = Field(default_factory=Hiring)
     lei: LegalEntity = Field(default_factory=LegalEntity)
+    overseas_parent: OverseasParentAccounts = Field(default_factory=OverseasParentAccounts)
     public_contracts: PublicContracts = Field(default_factory=PublicContracts)
     political_donations: PoliticalDonations = Field(default_factory=PoliticalDonations)
     domain: Domain = Field(default_factory=Domain)

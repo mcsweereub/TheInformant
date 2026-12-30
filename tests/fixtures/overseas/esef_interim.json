@@ -1,0 +1,407 @@
+{
+ "documentInfo": {
+  "documentType": "https://xbrl.org/2021/xbrl-json"
+ },
+ "facts": {
+  "f1__s4__6__5": {
+   "value": "6536000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:ProfitLoss",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2025-01-01T00:00:00/2025-10-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s4__5__5": {
+   "value": "2580000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:ProfitLoss",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2026-01-01T00:00:00/2026-10-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s3__4__5": {
+   "value": "50110000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:Revenue",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2025-01-01T00:00:00/2025-10-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s3__3__5": {
+   "value": "69451000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:Revenue",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2026-01-01T00:00:00/2026-10-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s3__4__15": {
+   "value": "9661000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:ProfitLossFromOperatingActivities",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2025-01-01T00:00:00/2025-10-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s3__3__15": {
+   "value": "6784000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:ProfitLossFromOperatingActivities",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2026-01-01T00:00:00/2026-10-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s3__4__20": {
+   "value": "7575000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:ProfitLossBeforeTax",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2025-01-01T00:00:00/2025-10-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s3__3__20": {
+   "value": "4549000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:ProfitLossBeforeTax",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2026-01-01T00:00:00/2026-10-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s3__4__24": {
+   "value": "6536000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:ProfitLoss",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2025-01-01T00:00:00/2025-10-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s3__3__24": {
+   "value": "2580000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:ProfitLoss",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2026-01-01T00:00:00/2026-10-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s5__4__5": {
+   "value": "12270000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:Revenue",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2025-07-01T00:00:00/2025-10-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s5__3__5": {
+   "value": "21183000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:Revenue",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2026-07-01T00:00:00/2026-10-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s5__4__15": {
+   "value": "-1116000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:ProfitLossFromOperatingActivities",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2025-07-01T00:00:00/2025-10-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s5__3__15": {
+   "value": "-543000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:ProfitLossFromOperatingActivities",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2026-07-01T00:00:00/2026-10-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s5__4__20": {
+   "value": "-1533000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:ProfitLossBeforeTax",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2025-07-01T00:00:00/2025-10-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s5__3__20": {
+   "value": "-1386000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:ProfitLossBeforeTax",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2026-07-01T00:00:00/2026-10-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s5__4__24": {
+   "value": "-1702000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:ProfitLoss",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2025-07-01T00:00:00/2025-10-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s5__3__24": {
+   "value": "-728000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:ProfitLoss",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2026-07-01T00:00:00/2026-10-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s6__7__5": {
+   "value": "-1702000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:ProfitLoss",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2025-07-01T00:00:00/2025-10-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s6__6__5": {
+   "value": "-728000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:ProfitLoss",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2026-07-01T00:00:00/2026-10-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s7__5__43": {
+   "value": "93612000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:Equity",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2025-10-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s7__4__43": {
+   "value": "148941000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:Equity",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2026-01-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s7__3__43": {
+   "value": "149020000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:Equity",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2026-10-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s7__5__34": {
+   "value": "299075000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:Assets",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2025-10-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s7__4__34": {
+   "value": "367922000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:Assets",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2026-01-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s7__3__34": {
+   "value": "377302000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:Assets",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2026-10-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s8__18__5": {
+   "value": "93484000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:Equity",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2025-01-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s8__11__5": {
+   "value": "148941000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:Equity",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2026-01-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s8__18__6": {
+   "value": "6536000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:ProfitLoss",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2025-01-01T00:00:00/2025-10-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s8__11__6": {
+   "value": "2580000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:ProfitLoss",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2026-01-01T00:00:00/2026-10-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s8__18__18": {
+   "value": "93612000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:Equity",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2025-10-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s8__11__18": {
+   "value": "149020000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:Equity",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2026-10-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s9__9__51": {
+   "value": "11883000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:CashAndCashEquivalents",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2025-07-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s9__8__51": {
+   "value": "20509000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:CashAndCashEquivalents",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2026-07-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s9__7__51": {
+   "value": "23124000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:CashAndCashEquivalents",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2025-01-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s9__6__51": {
+   "value": "53448000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:CashAndCashEquivalents",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2026-01-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s9__9__53": {
+   "value": "6495000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:CashAndCashEquivalents",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2025-10-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s9__8__53": {
+   "value": "13519000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:CashAndCashEquivalents",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2026-10-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s9__7__53": {
+   "value": "6495000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:CashAndCashEquivalents",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2025-10-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  },
+  "f1__s9__6__53": {
+   "value": "13519000000.0",
+   "decimals": -6,
+   "dimensions": {
+    "concept": "ifrs-full:CashAndCashEquivalents",
+    "entity": "scheme:W9NG6WMZIYEU8VEDOG48",
+    "period": "2026-10-01T00:00:00",
+    "unit": "iso4217:DKK"
+   }
+  }
+ }
+}

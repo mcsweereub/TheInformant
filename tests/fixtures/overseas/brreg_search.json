@@ -1,0 +1,26 @@
+{
+ "_embedded": {
+  "enheter": [
+   {
+    "navn": "EQUINOR ASA",
+    "organisasjonsnummer": "923609016"
+   },
+   {
+    "navn": "EQUINOR PENSJON",
+    "organisasjonsnummer": "959733600"
+   },
+   {
+    "navn": "EQUINOR STORBAND",
+    "organisasjonsnummer": "983908179"
+   },
+   {
+    "navn": "EQUINOR TEATERFORENING",
+    "organisasjonsnummer": "985418624"
+   },
+   {
+    "navn": "EQUINOR TOASTMASTERS",
+    "organisasjonsnummer": "932699141"
+   }
+  ]
+ }
+}

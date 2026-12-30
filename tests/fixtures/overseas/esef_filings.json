@@ -1,0 +1,92 @@
+{
+ "data": [
+  {
+   "type": "filing",
+   "id": "27959",
+   "attributes": {
+    "period_end": "2026-09-30",
+    "country": "DK",
+    "report_url": "/W9NG6WMZIYEU8VEDOG48/2026-09-30/ESEF/DK/0/Orsted-2026-09-30-en/reports/Orsted-2026-09-30-en.xhtml",
+    "viewer_url": "/W9NG6WMZIYEU8VEDOG48/2026-09-30/ESEF/DK/0/Orsted-2026-09-30-en/reports/ixbrlviewer.html",
+    "json_url": "/W9NG6WMZIYEU8VEDOG48/2026-09-30/ESEF/DK/0/Orsted-2026-09-30-en.json"
+   }
+  },
+  {
+   "type": "filing",
+   "id": "25862",
+   "attributes": {
+    "period_end": "2026-06-30",
+    "country": "DK",
+    "report_url": "/W9NG6WMZIYEU8VEDOG48/2026-06-30/ESEF/DK/0/Orsted-2026-06-30-en/reports/Orsted-2026-06-30-en.xhtml",
+    "viewer_url": "/W9NG6WMZIYEU8VEDOG48/2026-06-30/ESEF/DK/0/Orsted-2026-06-30-en/reports/ixbrlviewer.html",
+    "json_url": "/W9NG6WMZIYEU8VEDOG48/2026-06-30/ESEF/DK/0/Orsted-2026-06-30-en.json"
+   }
+  },
+  {
+   "type": "filing",
+   "id": "24865",
+   "attributes": {
+    "period_end": "2026-03-31",
+    "country": "DK",
+    "report_url": "/W9NG6WMZIYEU8VEDOG48/2026-03-31/ESEF/DK/0/W9NG6WMZIYEU8VEDOG48-2026-03-31-en/reports/W9NG6WMZIYEU8VEDOG48-2026-03-31-en.xhtml",
+    "viewer_url": "/W9NG6WMZIYEU8VEDOG48/2026-03-31/ESEF/DK/0/W9NG6WMZIYEU8VEDOG48-2026-03-31-en/reports/ixbrlviewer.html",
+    "json_url": "/W9NG6WMZIYEU8VEDOG48/2026-03-31/ESEF/DK/0/W9NG6WMZIYEU8VEDOG48-2026-03-31-en.json"
+   }
+  },
+  {
+   "type": "filing",
+   "id": "24573",
+   "attributes": {
+    "period_end": "2025-12-31",
+    "country": "DK",
+    "report_url": "/W9NG6WMZIYEU8VEDOG48/2025-12-31/ESEF/DK/0/Orsted-2025-12-31-en/reports/Orsted-2025-12-31-en.xhtml",
+    "viewer_url": "/W9NG6WMZIYEU8VEDOG48/2025-12-31/ESEF/DK/0/Orsted-2025-12-31-en/reports/ixbrlviewer.html",
+    "json_url": "/W9NG6WMZIYEU8VEDOG48/2025-12-31/ESEF/DK/0/Orsted-2025-12-31-en.json"
+   }
+  },
+  {
+   "type": "filing",
+   "id": "21250",
+   "attributes": {
+    "period_end": "2025-09-30",
+    "country": "DK",
+    "report_url": "/W9NG6WMZIYEU8VEDOG48/2025-09-30/ESEF/DK/0/W9NG6WMZIYEU8VEDOG48-2025-09-30-en/reports/W9NG6WMZIYEU8VEDOG48-2025-09-30-en.xhtml",
+    "viewer_url": "/W9NG6WMZIYEU8VEDOG48/2025-09-30/ESEF/DK/0/W9NG6WMZIYEU8VEDOG48-2025-09-30-en/reports/ixbrlviewer.html",
+    "json_url": "/W9NG6WMZIYEU8VEDOG48/2025-09-30/ESEF/DK/0/W9NG6WMZIYEU8VEDOG48-2025-09-30-en.json"
+   }
+  },
+  {
+   "type": "filing",
+   "id": "20227",
+   "attributes": {
+    "period_end": "2025-06-30",
+    "country": "DK",
+    "report_url": "/W9NG6WMZIYEU8VEDOG48/2025-06-30/ESEF/DK/0/W9NG6WMZIYEU8VEDOG48-2025-06-30-en/reports/W9NG6WMZIYEU8VEDOG48-2025-06-30-en.xhtml",
+    "viewer_url": "/W9NG6WMZIYEU8VEDOG48/2025-06-30/ESEF/DK/0/W9NG6WMZIYEU8VEDOG48-2025-06-30-en/reports/ixbrlviewer.html",
+    "json_url": "/W9NG6WMZIYEU8VEDOG48/2025-06-30/ESEF/DK/0/W9NG6WMZIYEU8VEDOG48-2025-06-30-en.json"
+   }
+  },
+  {
+   "type": "filing",
+   "id": "19330",
+   "attributes": {
+    "period_end": "2025-03-31",
+    "country": "DK",
+    "report_url": "/W9NG6WMZIYEU8VEDOG48/2025-03-31/ESEF/DK/0/W9NG6WMZIYEU8VEDOG48-2025-03-31-en/reports/W9NG6WMZIYEU8VEDOG48-2025-03-31-en.xhtml",
+    "viewer_url": "/W9NG6WMZIYEU8VEDOG48/2025-03-31/ESEF/DK/0/W9NG6WMZIYEU8VEDOG48-2025-03-31-en/reports/ixbrlviewer.html",
+    "json_url": "/W9NG6WMZIYEU8VEDOG48/2025-03-31/ESEF/DK/0/W9NG6WMZIYEU8VEDOG48-2025-03-31-en.json"
+   }
+  },
+  {
+   "type": "filing",
+   "id": "17557",
+   "attributes": {
+    "period_end": "2024-12-31",
+    "country": "DK",
+    "report_url": "/W9NG6WMZIYEU8VEDOG48/2024-12-31/ESEF/DK/0/Orsted-2024-12-31-en/reports/Orsted-2024-12-31-en.xhtml",
+    "viewer_url": "/W9NG6WMZIYEU8VEDOG48/2024-12-31/ESEF/DK/0/Orsted-2024-12-31-en/reports/ixbrlviewer.html",
+    "json_url": "/W9NG6WMZIYEU8VEDOG48/2024-12-31/ESEF/DK/0/Orsted-2024-12-31-en.json"
+   }
+  }
+ ]
+}

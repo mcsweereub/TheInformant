@@ -32,6 +32,7 @@ from .public_records import (
     research_donations,
     research_jobs,
     research_lei,
+    research_overseas_parent,
     research_property,
     research_site_feeds,
 )
@@ -81,6 +82,7 @@ from .sources.wikipedia import fetch_wikipedia
 REGISTRY_DEPTHS = ("full", "basic")
 # Public-data sources that can be skipped (--skip / INFORMANT_SKIP, comma-separated):
 #   gleif      Legal Entity Identifier record: parents, subsidiaries, securities
+#   overseas   an overseas parent's group accounts (SEC EDGAR, filings.xbrl.org, Norway)
 #   contracts  UK public-sector contracts awarded to the company (Contracts Finder,
 #              Find a Tender)
 #   jobs       open roles from its job board (Greenhouse, Lever, Workable...)
@@ -88,7 +90,7 @@ REGISTRY_DEPTHS = ("full", "basic")
 #   domain     DNS records, certificate logs and the Wayback Machine
 #   donations  political donations it made (Electoral Commission register)
 #   property   land and buildings it owns in England and Wales (HM Land Registry; local copy)
-OPTIONAL_SOURCES = ("gleif", "contracts", "donations", "property", "jobs", "feeds", "domain")
+OPTIONAL_SOURCES = ("gleif", "overseas", "contracts", "donations", "property", "jobs", "feeds", "domain")
 _OFF = {"0", "off", "false", "no"}
 
 
@@ -429,6 +431,12 @@ def research_company(
         emit(progress, "accounts_pdf", "skipped", "PDF accounts reading disabled")
         emit(progress, "accounts_reasons", "skipped", "PDF accounts reading disabled")
         emit(progress, "parent_reasons", "skipped", "PDF accounts reading disabled")
+
+    # After the accounts, whose notes name the parent.
+    if "overseas" not in skipped:
+        research_overseas_parent(profile, cache=api_cache, progress=progress)
+    else:
+        emit(progress, "overseas_parent", "skipped", "Overseas parent accounts skipped")
 
     match_customers_on_register(profile, progress=progress)
 

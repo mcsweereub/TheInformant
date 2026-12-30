@@ -7,6 +7,7 @@ from rich.table import Table
 
 from ..schema import CompanyProfile
 from ..sectors import HEADLINE
+from ..sources.parent_match import country_name
 from .common import (
     out,
 )
@@ -237,7 +238,54 @@ def _print_findings(profile: CompanyProfile) -> None:
         out.print(f"  Unclear: {q.question}", highlight=False, markup=False)
 
 
+def _group_money(value: float | None) -> str:
+    if value is None:
+        return "n/a"
+    for size, unit in ((1e9, "bn"), (1e6, "m"), (1e3, "k")):
+        if abs(value) >= size:
+            return f"{value / size:,.1f}{unit}"
+    return f"{value:,.0f}"
+
+
+def _print_overseas_parent(profile: CompanyProfile) -> None:
+    section = profile.overseas_parent
+    parent = section.parent
+    say = lambda text: out.print(text, highlight=False, markup=False)  # noqa: E731
+    if parent is None:
+        for note in section.notes:
+            say(f"Overseas parent: {note}")
+        return
+    who = f"{parent.name}, {country_name(parent.country)} ({parent.relation})"
+    if section.status != "found":
+        found = "not found" if section.status == "not_found" else "not found (not every source was checked)"
+        say(f"Overseas parent: {who}. Parent accounts {found}.")
+        for note in section.notes:
+            say(f"  {note}")
+        if section.ambiguous:
+            say("  Look-alikes: " + "; ".join(section.ambiguous[:5]))
+        return
+    say(f"Overseas parent: {who}")
+    say("  GROUP figures from the parent's consolidated accounts, NOT this company's.")
+    if section.years:  # a column a year: seven figures don't fit across a terminal
+        table = Table("", *(f"{y.period_end}" for y in section.years),
+                      title=f"Group accounts of {section.years[0].parent_name}")
+        table.add_row("Currency", *(y.currency for y in section.years))
+        table.add_row("Standard", *(y.standard for y in section.years))
+        for name, label in (("turnover", "Turnover"), ("operating_profit", "Operating profit"),
+                            ("profit_before_tax", "Profit before tax"),
+                            ("profit_after_tax", "Net profit"), ("total_equity", "Total equity"),
+                            ("total_assets", "Total assets"), ("cash", "Cash")):
+            table.add_row(label, *(_group_money(getattr(y, name)) for y in section.years))
+        out.print(table)
+    for d in section.documents[:4]:
+        out.print(f"  {d.title}{f', year to {d.period_end}' if d.period_end else ''}: {d.url}",
+                  highlight=False, markup=False, soft_wrap=True)
+    for note in section.notes:
+        say(f"  {note}")
+
+
 def _print_public_records(profile: CompanyProfile) -> None:
+    _print_overseas_parent(profile)
     lei = profile.lei
     if lei.lei:
         parent = lei.ultimate_parent or lei.direct_parent

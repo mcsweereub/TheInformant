@@ -1,0 +1,46 @@
+{
+ "cik": "0000001111",
+ "name": "EXAMPLE CORP",
+ "entityType": "operating",
+ "stateOfIncorporation": "DE",
+ "stateOfIncorporationDescription": "DE",
+ "addresses": {
+  "business": {
+   "city": "X",
+   "stateOrCountry": "CA",
+   "stateOrCountryDescription": "CA",
+   "isForeignLocation": null,
+   "country": null,
+   "countryCode": null
+  }
+ },
+ "formerNames": [],
+ "filings": {
+  "recent": {
+   "accessionNumber": [
+    "0000000000-26-000000",
+    "0000000000-26-000001",
+    "0000000000-26-000002",
+    "0000000000-26-000003"
+   ],
+   "reportDate": [
+    "2026-09-30",
+    "2025-12-31",
+    "",
+    "2024-12-31"
+   ],
+   "form": [
+    "10-Q",
+    "10-K",
+    "8-K",
+    "10-K"
+   ],
+   "primaryDocument": [
+    "doc0.htm",
+    "doc1.htm",
+    "doc2.htm",
+    "doc3.htm"
+   ]
+  }
+ }
+}

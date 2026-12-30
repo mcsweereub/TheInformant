@@ -1,0 +1,32 @@
+{
+ "0": {
+  "cik_str": 1111,
+  "ticker": "EXMP",
+  "title": "EXAMPLE CORP"
+ },
+ "1": {
+  "cik_str": 1111,
+  "ticker": "EXMPW",
+  "title": "EXAMPLE CORP"
+ },
+ "2": {
+  "cik_str": 2222,
+  "ticker": "EXIN",
+  "title": "Example Inc."
+ },
+ "3": {
+  "cik_str": 3333,
+  "ticker": "NORD",
+  "title": "NORDIC EXAMPLE A S"
+ },
+ "4": {
+  "cik_str": 4444,
+  "ticker": "TWIN",
+  "title": "Twin Holdings, Inc."
+ },
+ "5": {
+  "cik_str": 5555,
+  "ticker": "TWN2",
+  "title": "TWIN HOLDINGS INC /NV/"
+ }
+}
