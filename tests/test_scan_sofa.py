@@ -78,6 +78,7 @@ WANTED = {("charity_income", "cur"): 1_300_000, ("charity_income", "prior"): 1_1
 def test_only_the_total_columns_are_read_and_the_arithmetic_checks_them():
     got = figures(statement())
     assert {k: f.value for k, f in got.items()} == WANTED  # not the funds, nor "funds carried forward"
+    assert all(row.label for row in parse_sofa(statement(), 2400, 3000).rows)  # the years aren't a row
     for f in got.values():
         assert not f.failed and not f.unsure
         assert "income - expenditure = net income" in f.checks
@@ -135,6 +136,19 @@ def test_in_group_accounts_only_the_consolidated_statement():
     # the charity's own is never a fallback
     texts[1] = page("Consolidated Balance Sheet")
     assert choose(texts)["sofa"] == []
+
+
+def test_a_charity_called_a_trust_keeps_its_group_statement():
+    texts = [page("Example Trust Statement of Financial Activities"), page("Consolidated Balance Sheet")]
+    assert choose(texts)["sofa"] == [0]
+    assert choose(texts, units=[(5, 0), (5, 1)])["sofa"] == [[5, 0, False]]
+
+
+def test_no_profit_and_loss_page_is_read_for_a_charity():
+    texts = [page("Income and Expenditure Account: statement of total income"),
+             page("Charity Statement of Financial Activities"), page("Consolidated Balance Sheet")]
+    chosen = choose(texts)
+    assert chosen["pl"] == [] and chosen["sofa"] == []
 
 
 def test_two_unlabelled_statements_in_group_accounts_are_unsure():

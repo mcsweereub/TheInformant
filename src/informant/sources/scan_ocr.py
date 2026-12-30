@@ -232,6 +232,12 @@ def heading(text: str, pattern: re.Pattern[str]) -> str | None:
     return None
 
 
+# Headed as the charity's or parent's own statement. Narrower than scan_spread.owner: a charity
+# is often called a Trust, Society or Association, and so is its group statement.
+_OWN_SOFA = re.compile(r"\b(charity|company|parent)(['’]s)?\s+statement\b"
+                       r"|activit\w*\W+(for\s+)?(the\s+)?(charity|company|parent)\b", re.I)
+
+
 # A page to read: its 0-based number, or [number, side, unsure] for half of a sideways page.
 # (Lists, not tuples, so a cached reading comes back the same from JSON.)
 PageRef = int | list
@@ -251,6 +257,7 @@ def choose(texts: list[str], sector: str | None = None,
         must["bs"] = re.compile(MUST["bs"].pattern + r"|total liabilities", re.I)
     headings = {topic: [heading(t, pattern) for t in texts] for topic, pattern in TOPICS.items()}
     group_accounts = any(h and owner(h) == "group" for found in headings.values() for h in found)
+    charity = False
     for topic in TOPICS:
         found = headings[topic]
         scored = []
@@ -263,15 +270,17 @@ def choose(texts: list[str], sector: str | None = None,
             if topic == "sofa" and re.search(r"comparative|prior (year|period)", h, re.I):
                 continue
             whose = beside = None
-            # In group accounts only the consolidated statement, even on a whole page.
-            if topic == "sofa" and group_accounts and owner(h) == "company":
-                continue
+            if topic == "sofa":
+                charity = charity or len(_NUMBER.findall(t)) >= 12
+                # In group accounts only the consolidated statement, even on a whole page.
+                if group_accounts and owner(h) != "group" and _OWN_SOFA.search(h):
+                    continue
             if side is not None:
                 whose = owner(h)
                 # the other half's heading, if it holds the same statement
                 beside = next((found[j] for j, u in enumerate(units) if u == (number, 1 - side)), None)
                 # Never the company's in group accounts, nor the plain half next to the group's.
-                if (whose == "company" and group_accounts) or (whose is None and beside and owner(beside) == "group"):
+                if (topic != "sofa" and whose == "company" and group_accounts) or (whose is None and beside and owner(beside) == "group"):
                     continue
             figures = len(_NUMBER.findall(t))
             if figures < 12:
@@ -289,6 +298,10 @@ def choose(texts: list[str], sector: str | None = None,
                 scored = [(*s[:-1], [s[-1], None, True] if isinstance(s[-1], int) else s[-1])
                           for s in scored]
         chosen[topic] = [s[-1] for s in scored[:3]]
+    # A charity has no profit and loss account to read, even if its statement can't be used: a
+    # summary elsewhere would put its income under "turnover".
+    if charity and not sector:
+        chosen["pl"] = []
     return chosen
 
 

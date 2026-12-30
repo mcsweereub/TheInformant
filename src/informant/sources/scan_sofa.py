@@ -133,6 +133,8 @@ def parse_sofa(words: list[Word], page_width: float, page_height: float) -> Tabl
             if abs(columns[i] - w.x1) < page_width * 0.04:
                 cells[i] = (0.0, 0, w.text) if is_dash else (parsed[0], parsed[1], w.text)
         label = " ".join(label_words).strip(" .:;,-_")
+        if not label and cells and all(YEAR.match(c[2]) for c in cells.values()):
+            continue  # the years under the headings
         if label[:1].islower() and pending:  # a label wrapped onto a second line
             label = f"{pending} {label}"
         if not cells:
