@@ -196,7 +196,7 @@ TOPICS = {
     "bs": re.compile(r"(balance sheet|statement of financial posi)", re.I),
     "cf": re.compile(r"(cash ?flow statement|statement of cash ?flows)", re.I),
     # A charity's. "activit": as above, a large heading can lose its last letters.
-    "sofa": re.compile(r"statement of (the )?financial ?activit", re.I),
+    "sofa": re.compile(r"statement of (the )?financial ?acti", re.I),
 }
 MUST = {
     "pl": re.compile(r"(turnover|revenue|sales|total income|interest income).*\n(.*\n)*.*before (income )?tax", re.I),

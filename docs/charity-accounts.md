@@ -26,23 +26,73 @@ the charity itself tagged (iXBRL) in other years stay as filed.
 - A statement headed "comparative" or "prior year" is skipped.
 - Works on one half of a sideways page (see [side-by-side-test.md](side-by-side-test.md)).
 
+A line with no label in the income or expenditure section is taken as its total only when the
+lines above it add up to it (OCR can split a line's figures from its label).
+
 A figure is checked by arithmetic: the fund columns add across to the Total, and income less
 expenditure (with investment gains and tax) gives net income. A mismatch leaves it unverified.
 
 ## What has and hasn't been tested
 
 - Tests use invented figures laid out like the statement.
-- One drawn (not scanned) sideways page was read with real Tesseract, sharp and blurred: both
-  figures for both years were right. This found one fault (the row of years kept as figures).
-- **No real filing has been read.** The download of company 03690871's accounts from the public
-  Companies House pages was redirected to a gov.uk page on every attempt. Accuracy on real scans is
-  unknown; check 03690871 before relying on it:
+- One drawn (not scanned) sideways page was read with real Tesseract, sharp and blurred.
+- **One real charity has been checked** (below). It found the faults it was then fixed for, so it
+  says nothing about how accurate an unseen charity's figures will be.
 
-      uv run informant lookup 03690871
+## Real filings: company 03690871 (30 December 2026)
+
+Ten scanned filings (accounts to 2016–2025), giving 11 years. Truth is the Total column of the
+consolidated statement (2015 and 2016: the only statement), read by eye from the page images.
+Where a later filing restates a year, its figure is the one expected.
+
+| Year to 31 Dec | Charity income | Net income/(spending) | Note |
+|---|---|---|---|
+| 2015 | 2,255,159 | (76,139) | |
+| 2016 | 2,175,347 | (335,131) | net restated in 2017; first printed (295,379) |
+| 2017 | 2,234,032 | (245,709) | |
+| 2018 | 4,690,122 | 804,536 | income restated in 2019; first printed 3,939,022 |
+| 2019 | 5,290,530 | 445,074 | |
+| 2020 | 6,034,624 | 859,296 | |
+| 2021 | 4,587,131 | 165,448 | both from the 2022 filing (see below) |
+| 2022 | 4,745,395 | 62,410 | |
+| 2023 | 3,467,430 | (812,596) | |
+| 2024 | 4,088,094 | 376,462 | |
+| 2025 | 3,493,394 | (120,576) | |
+
+| Of 22 figures | Right | Wrong | Missing |
+|---|---|---|---|
+| Before (scan version 8) | 18 | 2 (both marked unverified) | 2 |
+| After (scan version 9) | 22, none marked unverified | 0 | 0 |
+
+Only these two figures were checked, not the net assets or cash read from the same filings.
+
+Faults found and fixed:
+
+- **Donations shown as total income** (2023 and 2025, sideways pages). A line's figures were read
+  separately from its label, and the first unlabelled line was taken as the total.
+- **A statement not found** (2016 filing, so no 2015 figures). The page-finding read gave the
+  heading as "Statement of financial acti".
+- **A net figure dropped** (2016 as first printed). A speck turned a comma into a semicolon. No
+  wrong figure was shown, as the restated one is used.
+
+The 2021 filing has no "net income/(expenditure)" line: its nearest is "Net movement in funds
+before other recognised gains" (431,781), which is not read. The 2022 filing restates 2021 with a
+net line, so the year is filled from there, as it would not be for a company's newest filing.
+
+To repeat it (no key needed; `bench-data/` is gitignored; reading takes about 20 minutes):
+
+    uv run python <claude-config>/research/pdf-accounts/bench/fetch.py bench-data 03690871
+    uv run --extra scan python scripts/charity_bench/run.py bench-data/03690871
+
+`scripts/charity_bench/` also has `pages.py` (save pages as images), `show.py` (each engine's
+reading) and `debug.py` (the words and rows on one page).
 
 ## Known gaps
 
 - Small charities filing tagged (iXBRL) accounts get no charity fields.
+- A statement whose net line is worded "Net movement in funds before ..." gives no net figure.
+- An unlabelled total is not shown if a line above it was misread, or if the section has
+  subtotals that would be counted twice.
 - A statement split over two pages, the second headed "continued", loses what is on the second.
 - A filing read only by the LLM (no Tesseract) shows no income figure for a charity.
 - A dash read as a digit in a fund column fails that row's check, so the figure shows as unverified

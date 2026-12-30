@@ -97,6 +97,30 @@ def test_a_misread_total_fails_the_fund_columns():
     assert "fund columns don't add up to the total" in f.failed
 
 
+def split_from_its_label(words, y, by=25):
+    """A skewed scan: one line's figures come out on their own, just below its label."""
+    return [Word(x.text, x.x0, x.y0 + by, x.x1, x.y1 + by, x.conf) if x.y0 == y and x.x0 > 800 else x
+            for x in words]
+
+
+def test_figures_split_from_their_label_are_not_taken_for_the_total():
+    words = split_from_its_label(statement(total_in=("Total income", "1,300,000")), 350)
+    assert values(words) == WANTED
+    # nor when they are the expenditure section's first line
+    assert values(split_from_its_label(statement(), 600)) == WANTED
+
+
+def test_an_unlabelled_line_after_a_labelled_total_is_not_the_total_too():
+    words = split_from_its_label(statement(), 750)  # investment gains, below total expenditure
+    rows = parse_sofa(words, 2400, 3000).rows
+    assert [r.label for r in rows].count("Total expenditure") == 1
+
+
+def test_a_comma_read_as_a_semicolon():
+    words = [w("(80;000)", TOTAL, 800) if x.text == "(80,000)" else x for x in statement()]
+    assert values(words) == WANTED
+
+
 def test_without_a_total_heading_nothing_is_read():
     assert values(statement(heads=headings("Funds"))) == {}
 
@@ -125,6 +149,10 @@ def page(title):
 def test_the_statement_is_found():
     texts = [page("Statement of Financial Activities (incorporating an income and expenditure account)")]
     assert choose(texts)["sofa"] == [0]
+
+
+def test_the_statement_is_found_when_the_heading_loses_its_last_letters():
+    assert choose([page("Statement of financial acti")])["sofa"] == [0]
 
 
 def test_in_group_accounts_only_the_consolidated_statement():
