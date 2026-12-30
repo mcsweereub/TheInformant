@@ -30,7 +30,7 @@ incorporated abroad. Where each country's accounts come from is in the
 ## Real subsidiaries tried
 
 No Companies House API key was used, so the LEI record came from GLEIF as in a lookup, and the
-accounts note was not read. Run with `uv run python scripts/overseas_parent_try.py NUMBER NAME`.
+accounts note was not read. Run with `uv run python scripts/overseas_parent_try.py NUMBER NAME` (add `--reasons` for the why).
 
 | UK company | Parent, and what named it | Result |
 |---|---|---|
@@ -47,7 +47,42 @@ The figures are as the sources give them; they were not compared with the annual
 **Not checked:** reading the parent from a real accounts note (Companies House's public document
 downloads answered with an outage notice that night); any US parent against the live SEC.
 
+## The parent's explanation of results
+
+`overseas_reasons` step (`sources/overseas_reasons.py`; needs Claude; full lookups only;
+`INFORMANT_REASONS=off` turns it off). It reads the **newest** annual report only, which covers its
+year and the one before.
+
+- Same prompt, quote checks and scope rules as [parent-accounts.md](parent-accounts.md): `group`
+  unless the quote names the company (`subsidiary`), or a second quote places it in a division
+  (`segment`). Stored in `overseas_parent.reasons`, never with the company's own.
+- Pages: a 10-K is cut to Item 7 and a 20-F to Item 5. Then, if it is still too long for one call,
+  pages are taken by how many sentences tie a result to a change and a cause (nine languages),
+  plus up to three pages naming the company. A 40-F isn't read (the discussion is in an exhibit).
+- Reports with no page marks are cut into sections by the program; citations then say "part N".
+- Scans are turned upright first (Norway's filings hold sideways pages). No from/to figures are
+  kept from a scan.
+- The reason is written in English; the quote stays in the report's language. The checks confirm
+  the quote is in the report, **not that the English says what the quote says**.
+- filings.xbrl.org often has only the home-language report (Sodexo: French, Iberdrola: Spanish),
+  though the companies publish English versions on their own sites.
+
+### Tried live, 30 December 2026
+
+| Parent (UK company) | Report | Result |
+|---|---|---|
+| Sodexo S.A. (Sodexo Limited) | ESEF, French, 488 pages, 94 MB | 27 reasons from 21 pages, under 3 minutes; 2 dropped |
+| Iberdrola SA (Scottish Power UK) | ESEF, Spanish, 456 pages | 28 reasons from 20 pages, about 2 minutes; 2 dropped |
+| Equinor ASA (Equinor UK) | Brreg PDF, Norwegian, 286 scanned pages | 30 reasons (the cap) from 22 pages, about 6 minutes |
+
+All were `group` scope, several about named divisions. One Equinor page was compared with the
+scan by eye: the reasons matched, but the OCR (English data only) misreads Norwegian letters in
+the quotes and had lost a decimal comma ("71,5 %" as "715 %"). The other reports were not compared
+by eye beyond the code's quote check.
+
+**Not checked:** any SEC filing, live (no contact address). The 10-K and 20-F section cutting is
+tested only on invented text. An ESEF report in English.
+
 ## Not built
 
-- The parent's explanation of results (the "why") from its annual report. Only links are given.
 - Dutch, French, German, Danish and Japanese national registers.

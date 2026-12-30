@@ -28,7 +28,7 @@ from ..llm.parent_reasons import PARENT_PROMPT, ParentExtraction, check_parent_r
 from ..schema import AccountsRead, FinancialPeriod, GroupDocument, OverseasParentAccounts
 from . import sec_edgar
 from .accounts_pdf import (
-    FULL_OCR_WIDTH,
+    NATIVE_OCR_WIDTH,
     QUICK_OCR_WIDTH,
     PdfPage,
     _ocr,
@@ -51,6 +51,7 @@ MAX_CHARS = 200_000  # what one model call is given; under llm.reasons.MAX_PAGE_
 MAX_PAGES = 70
 MAX_NAMED_PAGES = 3  # pages naming the subsidiary, which can place it in a division
 MAX_SCAN_PAGES = 600
+MIN_TURN_CONFIDENCE = 2.0  # Tesseract's own measure; true sideways pages scored 10 to 15
 MIN_SECTION_CHARS = 5_000  # shorter is a cross-reference or a contents entry
 
 OVERSEAS_PROMPT = PARENT_PROMPT + """
@@ -114,7 +115,9 @@ def discussion(text: str, form: str) -> str | None:
 # --- which pages -----------------------------------------------------------------------------
 
 # A sentence counts when it has all three: a result, a change in it and a cause. English,
-# French, Spanish, Italian, German, Dutch, Norwegian, Danish and Swedish, as stems.
+# French, Spanish, Italian, German, Dutch, Norwegian, Danish and Swedish, as stems. A "." in
+# the Scandinavian ones stands for a letter that OCR without that language's data gets wrong
+# (seen: "pd grunn av", "a@kning", "hayere").
 _RESULT = re.compile(
     r"\b(revenue|turnover|sales|profit|margin|earnings|income|costs?|expenses?|cash|ebit\w*|"
     r"chiffre d.affaires|r[ée]sultat|marge|b[ée]n[ée]fice|charges|tr[ée]sorerie|"
@@ -131,7 +134,7 @@ _CHANGE = re.compile(
     r"crescita|calo|riduzione|miglior\w*|"
     r"anstieg|r[üu]ckgang|gestiegen|gesunken|erh[öo]h\w*|verringer\w*|h[öo]her\w*|niedriger\w*|wachstum|"
     r"toename|afname|gestegen|gedaald|hoger\w*|lager\w*|groei|daling|stijging|"
-    r"[øo]k(ning|te|t)\w*|redusert|reduksjon|nedgang|vekst|h[øo]yere|lavere|steg|falt|"
+    r"\w*kning\w*|.kte|redusert\w*|reduserte|reduksjon|nedgang|vekst|h.yere|lavere|steg|falt|"
     r"stigning|fald|h[øo]jere|[öo]kning|[öo]kade|minsk\w*|h[öo]gre|l[äa]gre|tillv[äa]xt)\b", re.I)
 _CAUSE = re.compile(
     r"\b(due to|because|driven|as a result|result\w* (of|from)|reflect\w*|following|owing to|led by|"
@@ -142,8 +145,8 @@ _CAUSE = re.compile(
     r"grazie|a causa|per effetto|dovut\w*|trainat\w*|"
     r"aufgrund|infolge|wegen|bedingt|zur[üu]ckzuf[üu]hren|haupts[äa]chlich|"
     r"als gevolg|vanwege|dankzij|voornamelijk|"
-    r"skyldes|skyldtes|p[åa] grunn av|grunnet|som f[øo]lge|hovedsakelig|drevet|p[åa] grund af|"
-    r"p[åa] grund av|till f[öo]ljd|fr[äa]mst|drivet)\b", re.I)
+    r"skyldes|skyldtes|p. grunn av|grunnet|som f.lge|hovedsakelig|drevet|bidro|reflekterer|"
+    r"p.virket|f.rte til|p. grund af|p. grund av|till f.ljd|fr.mst|drivet)\b", re.I)
 
 
 def explains(text: str) -> int:
@@ -170,6 +173,28 @@ def choose(texts: list[str], names: list[str], parent_name: str | None) -> tuple
     return sorted(kept), bool(best)
 
 
+def upright(image):
+    """The scan the right way up. Norway's filings hold landscape pages stored sideways, which
+    OCR reads as nonsense."""
+    import pytesseract
+
+    if image is None:
+        return None
+    try:
+        found = pytesseract.image_to_osd(image.convert("L"), output_type=pytesseract.Output.DICT)
+    except Exception:  # too little text to tell, or no orientation data installed
+        return image
+    if found.get("rotate") and found.get("orientation_conf", 0) >= MIN_TURN_CONFIDENCE:
+        return image.convert("L").rotate(-found["rotate"], expand=True)  # it counts clockwise
+    return image
+
+
+def _read_note(chosen: list[int], total: int, matched: bool) -> str:
+    if not matched:
+        return "no page was recognised as explaining results; the first pages were read"
+    return f"{len(chosen)} of {total} pages were read: those that explain most"
+
+
 def _scan_pages(data: bytes, names: list[str], parent_name: str | None, say: Callable[[str], None],
                 ) -> tuple[list[PdfPage], list[str]]:
     """OCR a scanned PDF: every page quickly, then the chosen ones at full detail. Page
@@ -190,21 +215,32 @@ def _scan_pages(data: bytes, names: list[str], parent_name: str | None, say: Cal
         except Exception:
             return None
 
+    turned: dict[int, object] = {}  # page index -> whether it needed turning
+
+    def read_quickly(i_image):
+        i, im = i_image
+        fixed = upright(im)
+        turned[i] = fixed is not im
+        # A landscape page shrunk to a portrait page's width is too small to read.
+        wide = fixed is not None and fixed.width > fixed.height
+        return _ocr(fixed, QUICK_OCR_WIDTH * 2 if wide else QUICK_OCR_WIDTH)
+
     say(f"Reading {total} scanned pages (quick pass)")
     quick: list[str] = []
     with ThreadPoolExecutor(max_workers=workers) as pool:
         for at in range(0, total, workers * 2):
-            batch = [image(i) for i in range(at, min(at + workers * 2, total))]
-            quick += pool.map(lambda im: _ocr(im, QUICK_OCR_WIDTH), batch)
+            batch = [(i, image(i)) for i in range(at, min(at + workers * 2, total))]
+            quick += pool.map(read_quickly, batch)
         chosen, matched = choose(quick, names, parent_name)
         say(f"Reading {len(chosen)} chosen pages at full detail")
         pages: list[PdfPage] = []
         for at in range(0, len(chosen), workers):
             part = chosen[at:at + workers]
-            sharp = pool.map(lambda im: read_in_columns(im, lambda c: _ocr(c, FULL_OCR_WIDTH))
-                             if im is not None else "", [image(i) for i in part])
+            sharp = pool.map(lambda im: read_in_columns(im, lambda c: _ocr(c, NATIVE_OCR_WIDTH))
+                             if im is not None else "",
+                             [upright(image(i)) if turned.get(i) else image(i) for i in part])
             pages += [PdfPage(i + 1, text or quick[i]) for i, text in zip(part, sharp, strict=True)]
-    notes = [] if matched else ["no page was recognised as explaining results; the first pages were read"]
+    notes = [_read_note(chosen, total, matched)]
     if len(reader.pages) > total:
         notes.append(f"only the first {total} of {len(reader.pages)} scanned pages were looked at")
     return pages, notes
@@ -238,10 +274,8 @@ def report_pages(data: bytes, form: str | None, names: list[str], parent_name: s
     else:
         raise ReportError("it is neither a web page nor a PDF")
     chosen, matched = choose(texts, names, parent_name)
-    if not matched:
-        notes.append("no page was recognised as explaining results; the first pages were read")
-    elif len(chosen) < sum(1 for t in texts if t.strip()):
-        notes.append(f"{len(chosen)} of {len(texts)} pages were read: those that explain most")
+    if not matched or len(chosen) < sum(1 for t in texts if t.strip()):
+        notes.append(_read_note(chosen, len(texts), matched))
     return [PdfPage(i + 1, texts[i]) for i in chosen], notes, "text", sections
 
 
@@ -312,6 +346,8 @@ def read_overseas_reasons(section: OverseasParentAccounts, company_name: str, co
     _leave_out_people(checked, names_person)
     for d in checked.drivers:
         d.filing_period_end = None  # not filed on this company's record
+        if held["method"] == "ocr":  # seen: "71,5 %" read as "715 %"; the quote still shows it
+            d.from_value = d.to_value = None
         if d.currency is None and section.years:
             d.currency = section.years[0].currency  # tagged figures: DKK, NOK and the like
     read = AccountsRead(period_end=checked.year_end, url=url, method=held["method"],
@@ -320,4 +356,7 @@ def read_overseas_reasons(section: OverseasParentAccounts, company_name: str, co
     section.reasons_read = [read]
     section.pages_are_sections = sections[0] or bool(cache is not None and cache.get(key + "#sections"))
     section.notes += [f"{label}: {note}" for note in held.get("notes", [])]
+    if held["method"] == "ocr":
+        section.notes.append(f"{label}: read from a scan, so letters and figures in the quotes "
+                             "may be misread; check them in the report")
     section.notes += _dropped_note(checked.dropped, "group reason(s)")

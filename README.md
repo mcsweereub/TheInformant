@@ -148,6 +148,13 @@ contact address with every request; it is sent to sec.gov only). filings.xbrl.or
 incomplete. A parent is matched on legal name and country; if two companies fit, neither is taken.
 Skip it with `--skip overseas`. What has been tried: [docs/overseas-parents.md](docs/overseas-parents.md).
 
+With Claude, the parent's **own explanation of its results** is then read from its newest annual
+report (ESEF XHTML, the 10-K or 20-F discussion, or Norway's PDF) into `overseas_parent.reasons`,
+in English with a quote in the report's language. Each is labelled as about the parent's group, a
+division, or (only if the quote names it) this company. One model call per report, cached; the
+download can be 100 MB, and a scanned report takes several minutes to OCR.
+`INFORMANT_REASONS=off` turns it off.
+
 ## Group accounts parents
 
 A subsidiary's accounts notes must name who draws up the group accounts that include it. When
@@ -649,7 +656,7 @@ informant --env-file C:/path/informant.env lookup ...   # use a different settin
 `{"event": "progress", "stage": "crawl", "status": "done", "message": "5 pages read", "data": {...}, "ts": "..."}`.
 Stages, in order: `resolve`, `companies_house`, `registry_details`, `wikipedia`,
 `website_discovery`, `crawl`, `extract`, `llm`, `accounts_parents` (only when there is a note to read),
-`accounts_scan`, `accounts_pdf`, `accounts_reasons`, `parent_reasons`, `overseas_parent`,
+`accounts_scan`, `accounts_pdf`, `accounts_reasons`, `parent_reasons`, `overseas_parent`, `overseas_reasons`,
 `news`, `save`. Status is `started`, `done`,
 `skipped` or `failed`. `registry_details` also sends `progress` events naming each
 step ("Reading filed accounts", "Tracing ownership"...).

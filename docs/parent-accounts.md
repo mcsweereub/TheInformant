@@ -50,7 +50,7 @@ Not done, from the guidance in claude-config (`skills/explain-results-change/par
   report's own words count.
 - Comparing the company's size with the segment's (that needs the parent's figures, which aren't read).
 - Parent accounts found any other way (the accounts note, the PSC chain). Overseas parents are
-  handled separately: see [overseas-parents.md](overseas-parents.md).
+  handled separately, with the same reason checks: see [overseas-parents.md](overseas-parents.md).
 
 ## Checked, 28 December 2026
 
