@@ -139,11 +139,13 @@ def _print_registry(profile: CompanyProfile) -> None:
                 if value is None:
                     return "n/a"
                 text = str(value) if name == "employees" else _money(value)
-                return text + ("?" if name in p.unverified else "")
+                return text + ("†" if name in p.calculated else "") + ("?" if name in p.unverified else "")
 
             table.add_row(str(p.period_end), *(cell(name) for name, _ in columns),
                           sources.get(p.method or "", ""))
         out.print(table)
+        if any(p.calculated for p in fin.periods[:11]):
+            out.print("  [dim]† = calculated: added up from the statement, which prints no such total[/dim]")
         if any(p.unverified for p in fin.periods[:11]):
             out.print("  [dim]? = read from a PDF and not verified: check it against the accounts[/dim]")
     for label, value in (("Activities", fin.principal_activities), ("Auditor", fin.auditor),

@@ -31,7 +31,7 @@ from .scan_ocr import (
 )
 from .scan_table import STATEMENT_OF, Row, Table, figures_from, parse_number, parse_table, pick
 
-VERSION = 5  # bump when the reading rules change, so cached readings are redone
+VERSION = 6  # bump when the reading rules change, so cached readings are redone
 # The headline figures to look for on each statement, by kind of company.
 WANTED = {
     None: {"pl": ("turnover", "profit_before_tax"), "bs": ("net_assets", "cash"), "cf": ()},
@@ -158,7 +158,7 @@ def read_filing(pdf: ScanPdf, pages: dict[str, list[int]], engine: str,
         readings[f"{name}/{slot}"] = {"value": value, "raw": f.raw, "checks": f.checks,
                                       "failed": f.failed, "page": page_of.get(STATEMENT_OF[name]),
                                       "unsure": f.unsure, "unit_stated": f.unit_stated,
-                                      "unit_doubt": f.unit_doubt}
+                                      "unit_doubt": f.unit_doubt, "calculated": f.calculated}
     currency = currency_of(seen)
     if currency == "GBP" and not any("£" in w.text for w in seen):
         for reading in readings.values():  # no pound sign anywhere: may not be pounds at all
@@ -314,9 +314,12 @@ def combine(filings: list[dict], skip: frozenset[str] = frozenset()) -> tuple[li
         source = filings[chosen[0]]
         period = periods.setdefault(end, {"period_end": end.isoformat(), "currency": source["currency"],
                                           "source_url": source["url"], "filed_on": source["filed_on"],
-                                          "unverified": [], "notes": [], "pages": set()})
+                                          "unverified": [], "calculated": [],
+                                          "notes": [], "pages": set()})
         field = SCHEMA_FIELD.get(name, name)
         period[field] = chosen[1]["value"]
+        if chosen[1].get("calculated"):
+            period["calculated"].append(field)
         if chosen[1].get("page"):
             period["pages"].add(chosen[1]["page"])
         if note:

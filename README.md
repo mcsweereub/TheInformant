@@ -92,8 +92,13 @@ All of this is exact registry data: no LLM, no scraping, about 4 seconds per com
   The insurer's two top lines are different measures (accounting changed in 2023), so they are
   separate fields (`insurance_revenue`, `gross_written_premiums`) and are never joined into one
   series. Total equity is the `net_assets` field. Tagged filings have no reliable total income,
-  deposits or premium figures, so those come from the PDF readers below. Those rules haven't yet
-  been tested on real bank or insurer scans. A bank that prints no total income line shows none.
+  deposits or premium figures, so those come from the PDF readers below. They have been tried on
+  15 real scans ([docs/bank-insurer-scan-test.md](docs/bank-insurer-scan-test.md)).
+
+  The Companies Act bank format prints no total income line, and often no equity total (its "Total
+  liabilities" includes capital and reserves). Both are then added up, only when the whole statement
+  agrees with the sum, listed in the period's `calculated` list and shown with `†`. A bank reporting
+  under international standards with no total income line shows none.
 - **Scanned accounts** (large companies, groups, banks): Companies House stores these as
   images. See [Scanned accounts](#scanned-accounts) below.
 - **ZIP accounts** (listed companies, ESEF format): the annual report inside the ZIP is read

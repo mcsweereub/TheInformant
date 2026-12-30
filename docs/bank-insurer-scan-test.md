@@ -108,3 +108,36 @@ uv run python scripts/bank_bench/score.py bench-data/cache bench-data/results.js
 
 `fetch.py` takes the newest three filings, so later runs may get other years than the key covers. A full run
 takes about 17 minutes. `bench-data/` is not committed.
+
+## 8. Sums for the Companies Act formats (30 December 2026)
+
+This replaces the statements above that the Schedule 2 sum is not implemented.
+
+- **Total income** (`sources/scan_statutory.py`): for a profit and loss account that says "interest
+  receivable", add interest, dividends, fees, dealing and other operating income, less interest and fees paid.
+  Shown only if that total less every charge is the printed profit before tax, and every row is one the code
+  knows. IFRS statements ("interest income", as Monzo's) are not summed.
+- **Total equity**: where none is printed and total liabilities equals total assets, add the capital and reserve
+  rows. Shown only if the rows between the two totals add up to total liabilities.
+- Both are listed in the period's `calculated` list.
+
+**Neither sum has been run on a real filing.** The tests use the legal line names with made-up figures; a drawn
+page image was read with Tesseract once, which showed that the "£000" line under the years reads as a row of
+noughts (now skipped). Real statements wrap long labels, and a row the code doesn't know means no figure.
+
+The 15 filings were **not re-read** on 30 December: the job could not download them or run a lookup. The reading
+rules have changed since 28 December (columns, side-by-side statements, unit doubt, these sums), so the figures
+below are what was recorded then, against the hand-read key.
+
+| Company, year end | Figure | Read 28 December | Hand-read from the PDF |
+|---|---|---|---|
+| Monzo, March 2026 / 2025 / 2024 | total income | none shown | none printed |
+| | profit before tax, £000 | 132,270 / 52,107 / 16,068 | same |
+| | total equity, £000 | 1,028,777 / 902,649 / 598,908 | same |
+| | customer deposits, £000 | 25,708,278 / 16,599,368 / 11,197,621 | same |
+| U K Insurance, December 2025 / 2024 / 2023 | insurance revenue, £m | 4,106.5 / 4,561.4 / 3,599.6 | same |
+| | profit before tax, £m | **70.9 (unverified)** / 169.2 / 130.5 | **10.9** / 169.2 / 130.5 |
+| | total equity, £m | 2,036.1 / 1,729.1 / 1,601.9 | same |
+| Cornish Mutual (Schedule 3), September 2025 / 2024 / 2023 | gross premiums written, £ | 36,344,276 / 33,434,435 / 29,489,951 | same |
+| | profit before tax, £ | 4,910,280 / 3,563,890 / -1,071,020 | same |
+| | total equity, £ | 34,267,740 / 29,357,460 / 25,783,571 | same |
