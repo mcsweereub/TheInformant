@@ -117,7 +117,8 @@ other recognised gains" (431,781), a deficit, equal to income 4,584,421 less exp
 new comparatives and counts 597,617 of revaluation and investment gains above its net line (page
 59). So the restatement does not confirm (431,781); the 2021 statement's arithmetic and layout do.
 
-All ten filings were read again with scan version 10: the same 22 figures, none unverified.
+All ten filings were read again with scan version 10, and again with version 12 (the "before"
+line guard): the same 22 figures, none unverified.
 
 To repeat it (no key needed; `bench-data/` is gitignored; reading takes about 20 minutes):
 
