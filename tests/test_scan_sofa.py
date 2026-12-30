@@ -265,3 +265,53 @@ def test_the_models_turnover_is_not_kept_for_a_charity():
 
     got = extract_accounts("An Example Charity", [Page()], date(2025, 12, 31), complete)
     assert got.periods == [{"period_end": "2025-12-31", "currency": "GBP", "net_assets": 5000}]
+
+
+# --- "net movement in funds before other recognised gains", where there is no net income line ------
+
+MOVEMENT = "Net movement in funds before other recognised gains"
+
+
+def net_values(words):
+    return {year: v for (name, year), v in values(words).items() if name == "charity_net_income"}
+
+
+def without(words, y):
+    return [x for x in words if x.y0 != y]
+
+
+@pytest.mark.parametrize("line", [MOVEMENT, MOVEMENT + " and losses", "Net movement in funds before other gains/(losses)"])
+def test_net_movement_before_other_gains_is_read_as_net_income(line):
+    got = figures(statement(net=line))
+    assert {k: f.value for k, f in got.items()} == WANTED
+    assert "income - expenditure = net income" in got[("charity_net_income", "cur")].checks
+
+
+@pytest.mark.parametrize("line", ["Net movement in funds", "Net movement in funds before transfers"])
+def test_plain_net_movement_in_funds_is_not_used(line):
+    assert net_values(statement(net=line)) == {}
+
+
+def test_a_net_income_line_comes_before_the_movement_line():
+    words = statement() + row(MOVEMENT, 820, "1", "1", "(11,111)", "22,222")
+    assert net_values(words) == {"cur": -80_000, "prior": 120_000}
+
+
+def test_a_movement_line_that_does_not_add_up_is_dropped():
+    words = [w("(75,000)", TOTAL, 800) if x.text == "(80,000)" else x for x in statement(net=MOVEMENT)]
+    assert net_values(words) == {"prior": 120_000}  # each year is checked on its own
+
+
+def test_a_movement_line_without_the_gains_above_it_is_not_net_income():
+    words = [w(t, x, 800) for t, x in (("(100,000)", TOTAL), ("110,000", LAST))]
+    words += [x for x in statement(net=MOVEMENT) if not (x.y0 == 800 and x.x1 in (TOTAL, LAST))]
+    assert net_values(words) == {}
+
+
+def test_a_movement_line_above_the_investment_gains_is_not_net_income():
+    words = without(statement(net=MOVEMENT), 750)
+    words = [x for x in words if not (x.y0 == 800 and x.x1 in (TOTAL, LAST))]
+    words += [w("(100,000)", TOTAL, 800), w("110,000", LAST, 800)]
+    assert net_values(words) == {"cur": -100_000, "prior": 110_000}  # there are no gains at all
+    words += row("Net gains on investments", 830, "20,000", "-", "20,000", "10,000")
+    assert net_values(words) == {}
