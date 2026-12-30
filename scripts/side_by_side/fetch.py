@@ -41,6 +41,8 @@ def main() -> None:
             for made_up in sorted(missing):
                 row = newest.get(made_up)
                 r = client.get(BASE + row["pdf"]) if row and row["pdf"] else None
+                if r is not None and r.url.host == "www.gov.uk":
+                    sys.exit("Companies House isn't serving documents just now (see probe.py). Try again later.")
                 if r is None or r.status_code != 200 or not r.content.startswith(b"%PDF"):
                     print("MISSING", number, made_up, r.status_code if r is not None else "no link", flush=True)
                     continue

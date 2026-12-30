@@ -103,7 +103,10 @@ def main() -> None:
         for f in company["filings"]:
             path = data / "sample" / number / f"{f['made_up']}.pdf"
             ref = f"{number}/{f['made_up']}"
-            filings.append(back.Filing(date.fromisoformat(f["made_up"]), f["filed"], ref, ref, path.read_bytes))
+            filing = back.Filing(date.fromisoformat(f["made_up"]), f["filed"], ref, ref, path.read_bytes)
+            if hasattr(filing, "group"):  # not in a saved copy from before it was added
+                filing.group = "group" in f["description"].lower()
+            filings.append(filing)
         periods, notes = back.backfill(filings, cache=memory, sector=sector_of(company["sic"]))
         out[number] = {"periods": periods, "notes": notes,
                        "filings": {k.split("#")[0]: v for k, v in memory.data.items()}}
