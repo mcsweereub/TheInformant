@@ -381,4 +381,8 @@ def merge_period(periods: list[FinancialPeriod], new: FinancialPeriod, *,
                 old.unverified.remove(name)
             if doubtful:
                 old.unverified.append(name)
+            if name in old.calculated:
+                old.calculated.remove(name)
+            if name in new.calculated:
+                old.calculated.append(name)
     return changed

@@ -133,7 +133,8 @@ def build_brief(p: CompanyProfile) -> str:
                  "customer_deposits", "cash", "total_assets")
         for per in fin.periods[:MAX_YEARS]:
             doubt = {k: " (unverified)" for k in per.unverified}
-            figs = [f"{k} {_money(getattr(per, k))}{doubt.get(k, '')}"
+            summed = {k: " (calculated)" for k in per.calculated}
+            figs = [f"{k} {_money(getattr(per, k))}{summed.get(k, '')}{doubt.get(k, '')}"
                     for k in names
                     if getattr(per, k) is not None]
             if per.employees is not None:

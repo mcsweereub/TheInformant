@@ -370,7 +370,8 @@ LABELS: dict[str, list[re.Pattern[str]]] = {
         r"^total (shareholder ?['’]? ?s|members)['’]? (funds|equity|deficit)$",
         r"^(total )?equity shareholder ?['’]? ?s['’]? funds$", r"^shareholder ?['’]? ?s['’]? (funds|deficit)$",
         r"^net (assets|liabilities)\b(?!.*excluding)",
-        r"^(total )?members['’]? funds$"),  # mutuals have members, not shareholders
+        r"^(total )?members['’]? funds$",  # mutuals have members, not shareholders
+        r"^(total )?capital and reserves$"),
     "cash": _patterns(
         r"^cash (at bank|and cash equivalents|in hand)", r"^cash$", r"^cash and short[- ]term deposits",
         r"^cash and balances at central banks?"),
@@ -380,7 +381,7 @@ STATEMENT_OF = {"total_income": "pl", "insurance_revenue": "pl", "gross_written_
                 "profit_after_tax": "pl", "net_assets": "bs", "cash": "bs"}
 
 
-def _clean_label(label: str) -> str:
+def clean_label(label: str) -> str:
     label = re.sub(r"\b(note|notes)\b.*$", "", label, flags=re.I).replace("’", "'")
     return re.sub(r"[^A-Za-z()/' ]", " ", label).strip()
 
@@ -398,7 +399,7 @@ def pick(table: Table, figure: str) -> list[Row]:
     hits = []
     for rank, pattern in enumerate(LABELS[figure]):
         for row in table.rows:
-            label = _clean_label(row.label)
+            label = clean_label(row.label)
             if row.values and pattern.search(label) and not _NOT_STATUTORY.search(label):
                 if figure == "profit_before_tax" and re.search(r"policy\s*holder", label, re.I):
                     continue  # includes policyholders' tax, yet still adds up with the total tax
@@ -426,6 +427,7 @@ class Figure:
     unsure: bool = False  # may be from the wrong column: no check can clear this
     unit_stated: bool = False  # its page's column headings state the unit used
     unit_doubt: bool = False  # the statements' units differ and this page's headings don't say
+    calculated: bool = False  # no line prints it: added up from the statement's rows
 
 
 def scale_of(unit: str | None) -> float:
@@ -453,21 +455,45 @@ def figures_from(tables: dict[str, Table]) -> dict[tuple[str, str], Figure]:
         if table is None:
             continue
         rows = pick(table, name)
-        if not rows:
-            continue
-        row = rows[0]
+        calculated = not rows
+        if calculated:
+            found = _worked_out(table, name)
+        else:
+            found = [(col, value, raw) for col, (value, _, raw) in sorted(rows[0].values.items())]
         scale = scale_of(table.unit)
         slots = slot_of(table)
         # Group and company columns side by side, or cash flow sub-columns: the leftmost
         # column holding a value wins (group before company).
-        for col, (value, _, raw) in sorted(row.values.items()):
+        for col, value, raw in found:
             slot = slots.get(table.columns[col][1])
             if slot and (name, slot) not in out:
                 doubt = units_differ and not table.unit_stated
                 out[(name, slot)] = Figure(name, slot, value * scale, raw, unsure=table.unsure or doubt,
-                                           unit_stated=table.unit_stated, unit_doubt=doubt)
+                                           unit_stated=table.unit_stated, unit_doubt=doubt,
+                                           calculated=calculated)
+                if calculated:
+                    out[(name, slot)].checks.append(_CALCULATED_CHECK[name])
     _check(tables, out)
     return out
+
+
+_CALCULATED_CHECK = {"total_income": "calculated income less charges = profit before tax",
+                     "net_assets": "liabilities and capital add up to total assets"}
+
+
+def _worked_out(table: Table, name: str) -> list[tuple[int, float, str]]:
+    """[(column, value, value as text)] for a figure a statutory format doesn't print."""
+    from .scan_statutory import total_equity, total_income  # it imports this module
+
+    add_up = {"total_income": total_income, "net_assets": total_equity}.get(name)
+    if add_up is None:
+        return []
+    found = []
+    for col in range(len(table.columns)):
+        result = add_up(table, col)
+        if result is not None:
+            found.append((col, result[0], f"{result[0]:,.{result[1]}f}"))
+    return found
 
 
 def slot_of(table: Table) -> dict[str, str]:
@@ -515,7 +541,7 @@ def _check(tables: dict[str, Table], figs: dict[tuple[str, str], Figure]) -> Non
         # The rows between a figure and the previous subtotal add up to it: look for any
         # contiguous run of rows directly above the figure that sums to it.
         for name, table in (("profit_before_tax", pl), ("operating_profit", pl), ("net_assets", bs)):
-            if table is None or (name, year) not in figs:
+            if table is None or (name, year) not in figs or figs[(name, year)].calculated:
                 continue
             target_row = pick(table, name)[0]
             target = _value(table, target_row, year)
@@ -543,7 +569,7 @@ def _check(tables: dict[str, Table], figs: dict[tuple[str, str], Figure]) -> Non
             t_row = pick(pl, "turnover")[0]
             turnover = _value(pl, t_row, year)
             cos = next((r for r in pl.rows if re.search(r"cost of sales", r.label, re.I)), None)
-            gp = next((r for r in pl.rows if re.search(r"^gross (profit|loss)", _clean_label(r.label), re.I)), None)
+            gp = next((r for r in pl.rows if re.search(r"^gross (profit|loss)", clean_label(r.label), re.I)), None)
             if cos is not None and gp is not None:
                 c, g = _value(pl, cos, year), _value(pl, gp, year)
                 if None not in (turnover, c, g):

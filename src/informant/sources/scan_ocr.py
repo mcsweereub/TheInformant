@@ -244,6 +244,8 @@ def choose(texts: list[str], sector: str | None = None,
     units = units or [(i, None) for i in range(len(texts))]
     chosen: dict[str, list[PageRef]] = {}
     must = {**MUST, "pl": SECTOR_PL.get(sector, MUST["pl"])}
+    if sector:  # a statutory balance sheet may print no equity total
+        must["bs"] = re.compile(MUST["bs"].pattern + r"|total liabilities", re.I)
     headings = {topic: [heading(t, pattern) for t in texts] for topic, pattern in TOPICS.items()}
     group_accounts = any(h and owner(h) == "group" for found in headings.values() for h in found)
     for topic in TOPICS:

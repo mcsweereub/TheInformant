@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
 from .sectors import NOT_APPLICABLE, Sector, sector_of
 
-SCHEMA_VERSION = "0.24.0"
+SCHEMA_VERSION = "0.25.0"
 
 SourceName = Literal[
     "companies_house",
@@ -223,6 +223,9 @@ class FinancialPeriod(BaseModel):
     # Names of the figures above that no check confirmed: they may be wrong. Show them
     # marked, and don't draw conclusions from them.
     unverified: list[str] = Field(default_factory=list)
+    # Names of the figures above that no line of the accounts prints: added up from the
+    # statement's rows (a statutory bank's total income, or equity). Label them so.
+    calculated: list[str] = Field(default_factory=list)
 
     def verified(self) -> FinancialPeriod:
         """A copy with the unverified figures removed, for anything that acts on figures."""
@@ -1076,6 +1079,7 @@ class CompanyProfile(BaseModel):
             for name in drop:
                 setattr(period, name, None)
             period.unverified = [n for n in period.unverified if n not in drop]
+            period.calculated = [n for n in period.calculated if n not in drop]
             # Total equity is shown from net_assets; some filings only tag it as equity.
             if self.sector and period.net_assets is None and period.equity is not None:
                 period.net_assets = period.equity
