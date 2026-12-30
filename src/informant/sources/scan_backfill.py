@@ -32,7 +32,7 @@ from .scan_ocr import (
 from .scan_sofa import parse_sofa
 from .scan_table import STATEMENT_OF, Row, Table, figures_from, parse_number, parse_table, pick
 
-VERSION = 7  # bump when the reading rules change, so cached readings are redone
+VERSION = 8  # bump when the reading rules change, so cached readings are redone
 # The headline figures to look for on each statement, by kind of company.
 WANTED = {
     None: {"pl": ("turnover", "profit_before_tax"), "bs": ("net_assets", "cash"), "cf": ()},
@@ -227,8 +227,9 @@ def _merge_engines(by_engine: dict[str, dict]) -> dict:
     values = [(e, r) for e, r in ordered if r["value"] is not None]
     if not values:
         return ordered[0][1]
-    # Arithmetic cannot see a wrong unit (all rows scale alike).
-    if any(len({r["value"] for _, r in values if digits(r) == digits(o)}) > 1 for _, o in values):
+    # Arithmetic cannot see a wrong unit (all rows scale alike). It can see a wrong sign, so a
+    # ruled box read as a bracket by one engine doesn't count here.
+    if any(len({abs(r["value"]) for _, r in values if digits(r) == digits(o)}) > 1 for _, o in values):
         return {**values[0][1], "checks": [], "failed": ["the engines disagree on the unit"]}
     good = [r for _, r in values if passed(r)]
     if good:

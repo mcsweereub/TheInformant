@@ -5,7 +5,8 @@ from datetime import date
 
 from informant.schema import FinancialPeriod
 from informant.sources.companies_house.accounts import merge_period
-from informant.sources.scan_backfill import combine
+from informant.sources.scan_backfill import combine, merge_engines
+from informant.sources.scan_ocr import choose
 from informant.sources.scan_table import Row, Table, figures_from
 
 
@@ -148,3 +149,31 @@ def test_the_unit_line_read_as_noughts_does_not_stop_the_sums():
     head = ("", 0, 0)  # "£000  £000" under the years, as Tesseract reads it
     assert _value({"pl": _table(head, *PL)}, "total_income") == 8_200_000
     assert _value({"bs": _table(*BS[:3], head, *BS[3:])}, "net_assets") == 13_500_000
+
+
+def test_a_summary_without_total_equity_comes_after_the_statement_that_prints_it():
+    # as in Monzo's 2024 accounts: the five-year summary has more figures but no "Total equity"
+    row = "{} 1,234,567 2,345,678 3,456,789 4,567,890 5,678,901"
+    summary = "\n".join(["Balance sheet", *(row.format(x) for x in (
+        "Loans", "Other assets", "Total assets", "Customer deposits", "Total liabilities"))])
+    real = "\n".join(["Statement of financial position", *(f"{x} 1,234,567 2,345,678" for x in (
+        "Loans", "Other assets", "Total assets", "Customer deposits", "Total liabilities", "Total equity"))])
+    assert choose([summary, real], "bank")["bs"] == [1, 0]
+    # with no equity total anywhere, a page with total liabilities still beats one without
+    note = summary.replace("Total liabilities", "Other balances")
+    assert choose([note, summary], "bank")["bs"] == [1, 0]
+
+
+def test_a_box_read_as_a_bracket_doesnt_make_a_checked_figure_negative():
+    # as in Monzo's 2025 accounts: a dashed box round the column, "902,649" read as "902,649)"
+    def reading(value, raw, *checks):
+        return {"value": value, "raw": raw, "checks": list(checks), "failed": [], "unsure": False}
+    boxed = reading(-902_649_000.0, "902,649)")
+    summed = reading(902_649_000.0, "902,649", "rows above sum to it")
+    merged = merge_engines({"tess4": boxed, "tess6": boxed, "rapid": summed})
+    assert merged["value"] == 902_649_000.0 and merged["checks"] and not merged["failed"]
+    # without a check nothing says which sign is right, so it stays unverified
+    assert not merge_engines({"tess4": boxed, "rapid": reading(902_649_000.0, "902,649")})["checks"]
+    # and engines that differ on the unit are still both doubted
+    thousands = reading(902_649.0, "902,649", "rows above sum to it")
+    assert merge_engines({"tess4": thousands, "rapid": summed})["failed"]

@@ -253,8 +253,6 @@ def choose(texts: list[str], sector: str | None = None,
     units = units or [(i, None) for i in range(len(texts))]
     chosen: dict[str, list[PageRef]] = {}
     must = {**MUST, "pl": SECTOR_PL.get(sector, MUST["pl"])}
-    if sector:  # a statutory balance sheet may print no equity total
-        must["bs"] = re.compile(MUST["bs"].pattern + r"|total liabilities", re.I)
     headings = {topic: [heading(t, pattern) for t in texts] for topic, pattern in TOPICS.items()}
     group_accounts = any(h and owner(h) == "group" for found in headings.values() for h in found)
     charity = False
@@ -288,7 +286,12 @@ def choose(texts: list[str], sector: str | None = None,
             ref: PageRef = number
             if side is not None:
                 ref = [number, side, whose is None and beside is not None and owner(beside) is None]
-            scored.append((not restatement_note(h, t), 1 if must[topic].search(t) else 0,
+            fits = 2 if must[topic].search(t) else 0
+            # A bank's or insurer's statutory balance sheet may print no equity total. It still
+            # comes after a page that does: a summary of several years often leaves it out.
+            if not fits and sector and topic == "bs" and re.search("total liabilities", t, re.I):
+                fits = 1
+            scored.append((not restatement_note(h, t), fits,
                            2 if _GROUP.search(h) else 1, figures, i, ref))
         scored.sort(key=lambda s: s[:5], reverse=True)
         if topic == "sofa" and group_accounts:

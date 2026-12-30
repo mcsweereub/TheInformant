@@ -125,9 +125,22 @@ This replaces the statements above that the Schedule 2 sum is not implemented.
 page image was read with Tesseract once, which showed that the "£000" line under the years reads as a row of
 noughts (now skipped). Real statements wrap long labels, and a row the code doesn't know means no figure.
 
-The 15 filings were **not re-read** on 30 December: the job could not download them or run a lookup. The reading
-rules have changed since 28 December (columns, side-by-side statements, unit doubt, these sums), so the figures
-below are what was recorded then, against the hand-read key.
+### The 15 filings re-read, 30 December 2026
+
+Re-read from an empty cache once Companies House served documents again (`scan_backfill.VERSION` 8). No verified
+figure was wrong and none was missing. The one wrong figure is still U K Insurance's 2025 profit before tax, shown
+unverified. No figure in these filings was calculated, so the two sums above are still untried on a real one.
+
+Two faults were found and fixed:
+
+- **Monzo's total equity for 2024 and 2023 had gone missing.** Since "total liabilities" was accepted on a balance
+  sheet page, a five-year summary without an equity total beat the statement that prints one. A page with an equity
+  total now comes first.
+- **A dashed box round a column was read as a bracket** ("902,649)"), so Monzo's 2025 accounts read alone gave
+  negative equity, unverified, although another engine's figure had passed its sums. Engines that differ only in
+  sign no longer count as disagreeing on the unit.
+
+The first column below is what was recorded on 28 December. The 30 December reading is the same.
 
 | Company, year end | Figure | Read 28 December | Hand-read from the PDF |
 |---|---|---|---|
