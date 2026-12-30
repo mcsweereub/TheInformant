@@ -29,9 +29,10 @@ from .scan_ocr import (
     tesseract_words,
     words_with_inverted_boxes,
 )
+from .scan_sofa import parse_sofa
 from .scan_table import STATEMENT_OF, Row, Table, figures_from, parse_number, parse_table, pick
 
-VERSION = 6  # bump when the reading rules change, so cached readings are redone
+VERSION = 7  # bump when the reading rules change, so cached readings are redone
 # The headline figures to look for on each statement, by kind of company.
 WANTED = {
     None: {"pl": ("turnover", "profit_before_tax"), "bs": ("net_assets", "cash"), "cf": ()},
@@ -39,6 +40,8 @@ WANTED = {
     "insurer": {"pl": ("insurance_revenue", "gross_written_premiums", "profit_before_tax"),
                 "bs": ("net_assets",), "cf": ()},
 }
+# A charity: its Statement of Financial Activities is read in place of a profit and loss account.
+CHARITY = {"sofa": ("charity_income", "charity_net_income"), "bs": ("net_assets", "cash"), "cf": ()}
 SCHEMA_FIELD = {"profit_after_tax": "profit_loss"}
 # psm 4 and 6 share a recogniser: their agreeing proves nothing. Order = order of preference.
 ENGINES = ("tess4", "tess6", "rapid")
@@ -67,7 +70,7 @@ def currency_of(words: list[Word]) -> str:
     return "GBP"
 
 
-def _table(pdf: ScanPdf, ref: PageRef, engine: str, wanted: tuple[str, ...]):
+def _table(pdf: ScanPdf, ref: PageRef, engine: str, wanted: tuple[str, ...], parse=parse_table):
     """The table on a page, or on one half of a sideways page (see scan_ocr.choose)."""
     img = pdf.image(ref) if isinstance(ref, int) else pdf.image(ref[0], ref[1])
     if img is None:
@@ -75,15 +78,15 @@ def _table(pdf: ScanPdf, ref: PageRef, engine: str, wanted: tuple[str, ...]):
     if engine == "rapid":
         img = resize_width(img, RAPID_WIDTH)
         words = rapid_words(img)
-        return parse_table(words, img.width, img.height), words
+        return parse(words, img.width, img.height), words
     psm = 4 if engine == "tess4" else 6
     words = tesseract_words(img, psm)
-    table = parse_table(words, img.width, img.height)
+    table = parse(words, img.width, img.height)
     # White-on-black boxes hide units and column headings ("Statutory"), so where a page
     # has them, read inside them too.
     more = words_with_inverted_boxes(img, psm)
     if more is not None:
-        second = parse_table(more, img.width, img.height)
+        second = parse(more, img.width, img.height)
         if second is not None and (table is None or not wanted or any(pick(second, f) for f in wanted)):
             return second, more
     return table, words
@@ -135,10 +138,14 @@ def read_filing(pdf: ScanPdf, pages: dict[str, list[int]], engine: str,
                 sector: Sector | None = None) -> dict:
     """{"currency": "GBP", "readings": {"turnover/cur": {...}, ...}}"""
     tables, page_of, seen = {}, {}, []
-    for statement in ("pl", "bs", "cf"):
+    # With a Statement of Financial Activities, no page is read as a profit and loss account:
+    # a charity's income must not come out as turnover.
+    charity = not sector and bool(pages.get("sofa"))
+    headlines = CHARITY if charity else WANTED[sector]
+    for statement, wanted in headlines.items():
         for ref in pages.get(statement, [])[:2]:
-            wanted = WANTED[sector][statement]
-            table, words = _table(pdf, ref, engine, wanted)
+            table, words = (_table(pdf, ref, engine, wanted, parse_sofa) if statement == "sofa"
+                            else _table(pdf, ref, engine, wanted))
             if table is None:
                 continue
             if not isinstance(ref, int) and ref[2]:
@@ -399,7 +406,8 @@ def backfill(filings: list[Filing], *, cache=None, progress: Callable[[str], Non
     for i, s in enumerate(state):
         found = {key for result in s["engines"].values()
                  for key, reading in result["readings"].items() if reading["value"] is not None}
-        wanted = [name for names in WANTED[sector].values() for name in names]
+        charity = not sector and bool((s["pages"] or {}).get("sofa"))
+        wanted = [name for names in (CHARITY if charity else WANTED[sector]).values() for name in names]
         if sector == "insurer" and {"insurance_revenue/cur", "gross_written_premiums/cur"} & found:
             # accounts give one top line or the other
             wanted = [n for n in wanted if n not in ("insurance_revenue", "gross_written_premiums")]

@@ -195,12 +195,15 @@ TOPICS = {
     # "posi": a large heading can lose its last letters to OCR (measured: Monzo 2024).
     "bs": re.compile(r"(balance sheet|statement of financial posi)", re.I),
     "cf": re.compile(r"(cash ?flow statement|statement of cash ?flows)", re.I),
+    # A charity's. "activit": as above, a large heading can lose its last letters.
+    "sofa": re.compile(r"statement of (the )?financial ?activit", re.I),
 }
 MUST = {
     "pl": re.compile(r"(turnover|revenue|sales|total income|interest income).*\n(.*\n)*.*before (income )?tax", re.I),
     "bs": re.compile(r"net (\(?liabilities\)?/)?assets|net \(?liabilities|total equity"
                      r"|shareholders['’]? (funds|deficit)", re.I),
     "cf": re.compile(r"cash (and cash equivalents|at bank)", re.I),
+    "sofa": re.compile(r"total (income|incoming)", re.I),
 }
 _GROUP = re.compile(r"consolidated|group", re.I)
 # A bank's or insurer's profit and loss account needn't say turnover or revenue.
@@ -229,6 +232,12 @@ def heading(text: str, pattern: re.Pattern[str]) -> str | None:
     return None
 
 
+# Headed as the charity's or parent's own statement. Narrower than scan_spread.owner: a charity
+# is often called a Trust, Society or Association, and so is its group statement.
+_OWN_SOFA = re.compile(r"\b(charity|company|parent)(['’]s)?\s+statement\b"
+                       r"|activit\w*\W+(for\s+)?(the\s+)?(charity|company|parent)\b", re.I)
+
+
 # A page to read: its 0-based number, or [number, side, unsure] for half of a sideways page.
 # (Lists, not tuples, so a cached reading comes back the same from JSON.)
 PageRef = int | list
@@ -248,6 +257,7 @@ def choose(texts: list[str], sector: str | None = None,
         must["bs"] = re.compile(MUST["bs"].pattern + r"|total liabilities", re.I)
     headings = {topic: [heading(t, pattern) for t in texts] for topic, pattern in TOPICS.items()}
     group_accounts = any(h and owner(h) == "group" for found in headings.values() for h in found)
+    charity = False
     for topic in TOPICS:
         found = headings[topic]
         scored = []
@@ -256,13 +266,21 @@ def choose(texts: list[str], sector: str | None = None,
             if not h or re.search(r"notes? to|contents|continued", h, re.I):
                 continue
             number, side = units[i]
+            # Last year's statement printed on its own would be taken for this year's.
+            if topic == "sofa" and re.search(r"comparative|prior (year|period)", h, re.I):
+                continue
             whose = beside = None
+            if topic == "sofa":
+                charity = charity or len(_NUMBER.findall(t)) >= 12
+                # In group accounts only the consolidated statement, even on a whole page.
+                if group_accounts and owner(h) != "group" and _OWN_SOFA.search(h):
+                    continue
             if side is not None:
                 whose = owner(h)
                 # the other half's heading, if it holds the same statement
                 beside = next((found[j] for j, u in enumerate(units) if u == (number, 1 - side)), None)
                 # Never the company's in group accounts, nor the plain half next to the group's.
-                if (whose == "company" and group_accounts) or (whose is None and beside and owner(beside) == "group"):
+                if (topic != "sofa" and whose == "company" and group_accounts) or (whose is None and beside and owner(beside) == "group"):
                     continue
             figures = len(_NUMBER.findall(t))
             if figures < 12:
@@ -273,7 +291,17 @@ def choose(texts: list[str], sector: str | None = None,
             scored.append((not restatement_note(h, t), 1 if must[topic].search(t) else 0,
                            2 if _GROUP.search(h) else 1, figures, i, ref))
         scored.sort(key=lambda s: s[:5], reverse=True)
+        if topic == "sofa" and group_accounts:
+            if any(s[2] == 2 for s in scored):
+                scored = [s for s in scored if s[2] == 2]
+            elif len(scored) > 1:  # two statements, neither saying it is the group's
+                scored = [(*s[:-1], [s[-1], None, True] if isinstance(s[-1], int) else s[-1])
+                          for s in scored]
         chosen[topic] = [s[-1] for s in scored[:3]]
+    # A charity has no profit and loss account to read, even if its statement can't be used: a
+    # summary elsewhere would put its income under "turnover".
+    if charity and not sector:
+        chosen["pl"] = []
     return chosen
 
 

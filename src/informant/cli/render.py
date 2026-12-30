@@ -6,7 +6,7 @@ from rich.markup import escape
 from rich.table import Table
 
 from ..schema import CompanyProfile
-from ..sectors import HEADLINE
+from ..sectors import headline
 from ..sources.parent_match import country_name
 from .common import (
     out,
@@ -38,7 +38,7 @@ def _print_reasons(profile: CompanyProfile) -> None:
         out.print(line, highlight=False, markup=False)
 
     say("Why results changed, in the company's words:")
-    labels = dict(HEADLINE[profile.sector])
+    labels = dict(headline(profile.sector, fin.periods))
     for year in years:
         reasons = [d for d in fin.drivers if d.period_end == year]
         if not reasons:
@@ -125,7 +125,7 @@ def _print_parent_accounts(profile: CompanyProfile) -> None:
 def _print_registry(profile: CompanyProfile) -> None:
     fin, own = profile.financials, profile.ownership
     if fin.periods:
-        columns = list(HEADLINE[profile.sector])
+        columns = list(headline(profile.sector, fin.periods[:11]))
         if profile.sector == "insurer":  # show whichever top line(s) the accounts give
             columns = [(n, label) for n, label in columns
                        if n not in ("insurance_revenue", "gross_written_premiums")
@@ -146,6 +146,9 @@ def _print_registry(profile: CompanyProfile) -> None:
         out.print(table)
         if any(p.calculated for p in fin.periods[:11]):
             out.print("  [dim]† = calculated: added up from the statement, which prints no such total[/dim]")
+        if profile.charity:
+            out.print("  [dim]Charity income is everything received, donations and grants included: "
+                      "not turnover. Net income/(spending) is not a profit before tax.[/dim]")
         if any(p.unverified for p in fin.periods[:11]):
             out.print("  [dim]? = read from a PDF and not verified: check it against the accounts[/dim]")
     for label, value in (("Activities", fin.principal_activities), ("Auditor", fin.auditor),

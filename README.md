@@ -99,6 +99,12 @@ All of this is exact registry data: no LLM, no scraping, about 4 seconds per com
   liabilities" includes capital and reserves). Both are then added up, only when the whole statement
   agrees with the sum, listed in the period's `calculated` list and shown with `†`. A bank reporting
   under international standards with no total income line shows none.
+- **Charities** (those with scanned accounts) have their income read from the Statement of
+  Financial Activities, as two fields of their own: `charity_income` (everything received, donations
+  and grants included: **not turnover**) and `charity_net_income` (income less expenditure, negative
+  when more was spent: **not a profit before tax**). Only the Total column is read, never a fund
+  column, and in group accounts only the consolidated statement. See
+  [docs/charity-accounts.md](docs/charity-accounts.md).
 - **Scanned accounts** (large companies, groups, banks): Companies House stores these as
   images. See [Scanned accounts](#scanned-accounts) below.
 - **ZIP accounts** (listed companies, ESEF format): the annual report inside the ZIP is read
@@ -155,7 +161,8 @@ them (a third, below, reads why results changed), and `--no-pdf-accounts` skips 
 
 **1. Every scanned filing, by OCR and table rules** (`accounts_scan`; needs Tesseract, no LLM).
 Up to 10 filings are read, giving about 11 years of turnover, operating profit, profit before
-and after tax, net assets and cash (for banks and insurers, the figures listed above instead).
+and after tax, net assets and cash (for banks, insurers and charities, the figures listed above
+instead of turnover and profit).
 Amended accounts replace the originals. A quick pass over every page finds the statements, which
 are then read at full detail.
 

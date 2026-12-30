@@ -52,7 +52,8 @@ the new rules leave them alone.
   here), so how it does on another filer's version is untested.
 - A spread is only cut if it is wider than tall once upright, has a blank margin of at least 5% of
   the width, and each half has a heading. Otherwise it is read as one page, as before.
-- A charity's statement of financial activities still isn't read, so no income figure is shown.
+- A charity's statement of financial activities wasn't read at the time. It is now
+  ([charity-accounts.md](charity-accounts.md)), but not yet tried on this charity's own pages.
 
 ## Running it again
 

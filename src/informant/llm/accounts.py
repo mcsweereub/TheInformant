@@ -367,6 +367,10 @@ def extract_group_parents(company_name: str, note: str, complete: CompleteFn) ->
     return result
 
 
+_SOFA = re.compile(r"statement\s+of\s+financial\s+activities", re.I)
+_NOT_A_CHARITYS = ("turnover", "gross_profit", "operating_profit", "profit_before_tax", "profit_loss")
+
+
 def extract_accounts(company_name: str, pages, made_up: date | None,
                      complete: CompleteFn, *, max_chars: int = MAX_CHARS,
                      sector: Sector | None = None) -> AccountsResult:
@@ -384,6 +388,8 @@ def extract_accounts(company_name: str, pages, made_up: date | None,
     compact_all = re.sub(r"[,\s]", "", "\n".join(p.text for p in pages))
 
     prompt, schema = _FIGURES[sector]
+    # A charity's income is not turnover. The model is asked for turnover, so don't keep it.
+    charity = any(_SOFA.search(p.text) for p in pages)
     c = complete(prompt,
                  f"Company: {company_name}\n\nPages:\n\n{figure_text}\n\n=== END OF PAGES\n\n"
                  "Now copy out the headline figures as JSON.", schema)
@@ -412,6 +418,8 @@ def extract_accounts(company_name: str, pages, made_up: date | None,
                     dropped += 1
                     continue
                 key = "profit_loss" if name == "profit_after_tax" else name
+                if charity and key in _NOT_A_CHARITYS:
+                    continue
                 period[key] = value * (own_scale(raw) or scale)
             if len(period) > 2:
                 result.periods.append(period)

@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
 from .sectors import NOT_APPLICABLE, Sector, sector_of
 
-SCHEMA_VERSION = "0.25.0"
+SCHEMA_VERSION = "0.26.0"
 
 SourceName = Literal[
     "companies_house",
@@ -178,7 +178,9 @@ PERIOD_FIGURES = ("turnover", "total_income", "insurance_revenue", "gross_writte
                   "customer_deposits", "gross_profit", "operating_profit", "profit_before_tax", "profit_loss",
                   "fixed_assets", "current_assets", "debtors", "cash", "net_current_assets",
                   "total_assets_less_current_liabilities", "net_assets", "equity", "total_assets",
-                  "employees")
+                  "employees", "charity_income", "charity_net_income")
+# What a charity's figures must never be shown as.
+_TRADING_FIGURES = ("turnover", "gross_profit", "operating_profit", "profit_before_tax", "profit_loss")
 
 
 class FinancialPeriod(BaseModel):
@@ -198,6 +200,11 @@ class FinancialPeriod(BaseModel):
     total_income: float | None = None  # banks: income after interest paid, not gross "revenue"
     insurance_revenue: float | None = None  # insurers reporting under IFRS 17 (from 2023)
     gross_written_premiums: float | None = None  # insurers: a different measure from the above
+    # Charities, from the Total column of the Statement of Financial Activities. Income is all
+    # that was received (donations and grants too): not turnover. Net income is income less
+    # expenditure, negative when more was spent: not a profit before tax.
+    charity_income: float | None = None
+    charity_net_income: float | None = None
     gross_profit: float | None = None
     operating_profit: float | None = None
     profit_before_tax: float | None = None
@@ -1059,6 +1066,12 @@ class CompanyProfile(BaseModel):
         """"bank" or "insurer" by SIC code; None for every other company."""
         return sector_of(s.code for s in self.classification.sic_codes)
 
+    @builtins.property
+    def charity(self) -> bool:
+        """Whether any year's figures came from a Statement of Financial Activities."""
+        return any(p.charity_income is not None or p.charity_net_income is not None
+                   for p in self.financials.periods)
+
     @model_validator(mode="after")
     def drop_inapplicable_figures(self) -> CompanyProfile:
         """Remove figures that don't apply to this kind of company, such as a bank's
@@ -1087,7 +1100,26 @@ class CompanyProfile(BaseModel):
                     period.unverified.append("net_assets")
         if self.sector:
             fin.notes = [n for n in fin.notes if not n.startswith("no turnover figure")]
+        if self.charity:
+            self._drop_charity_trading_figures()
         return self
+
+    def _drop_charity_trading_figures(self) -> None:
+        """A figure read from a charity's PDF as turnover or profit is its income or net income
+        under the wrong name. Tagged (iXBRL) figures are the filer's own labelling and stay,
+        except in a year that has the charity's figures."""
+        fin = self.financials
+        for period in fin.periods:
+            if period.method == "ixbrl" and period.charity_income is None \
+                    and period.charity_net_income is None:
+                continue
+            for name in _TRADING_FIGURES:
+                setattr(period, name, None)
+            period.unverified = [n for n in period.unverified if n not in _TRADING_FIGURES]
+            period.calculated = [n for n in period.calculated if n not in _TRADING_FIGURES]
+        for driver in fin.drivers:
+            driver.metrics = [m for m in driver.metrics if m not in _TRADING_FIGURES]
+        fin.notes = [n for n in fin.notes if not n.startswith("no turnover figure")]
 
     def to_json(self) -> str:
         return self.model_dump_json(indent=2)

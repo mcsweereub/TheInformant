@@ -99,6 +99,9 @@ def index_entry(profile: CompanyProfile, file_name: str,
         # banks and insurers ("sector") have these instead of turnover
         "sector": profile.sector,
         "total_income": latest.total_income if latest else None,
+        # charities have these instead of turnover
+        "charity_income": latest.charity_income if latest else None,
+        "charity_net_income": latest.charity_net_income if latest else None,
         "insurance_revenue": latest.insurance_revenue if latest else None,
         "gross_written_premiums": latest.gross_written_premiums if latest else None,
         "customer_deposits": latest.customer_deposits if latest else None,
