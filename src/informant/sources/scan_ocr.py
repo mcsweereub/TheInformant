@@ -195,12 +195,15 @@ TOPICS = {
     # "posi": a large heading can lose its last letters to OCR (measured: Monzo 2024).
     "bs": re.compile(r"(balance sheet|statement of financial posi)", re.I),
     "cf": re.compile(r"(cash ?flow statement|statement of cash ?flows)", re.I),
+    # A charity's. "activit": as above, a large heading can lose its last letters.
+    "sofa": re.compile(r"statement of (the )?financial ?activit", re.I),
 }
 MUST = {
     "pl": re.compile(r"(turnover|revenue|sales|total income|interest income).*\n(.*\n)*.*before (income )?tax", re.I),
     "bs": re.compile(r"net (\(?liabilities\)?/)?assets|net \(?liabilities|total equity"
                      r"|shareholders['’]? (funds|deficit)", re.I),
     "cf": re.compile(r"cash (and cash equivalents|at bank)", re.I),
+    "sofa": re.compile(r"total (income|incoming)", re.I),
 }
 _GROUP = re.compile(r"consolidated|group", re.I)
 # A bank's or insurer's profit and loss account needn't say turnover or revenue.
@@ -256,7 +259,13 @@ def choose(texts: list[str], sector: str | None = None,
             if not h or re.search(r"notes? to|contents|continued", h, re.I):
                 continue
             number, side = units[i]
+            # Last year's statement printed on its own would be taken for this year's.
+            if topic == "sofa" and re.search(r"comparative|prior (year|period)", h, re.I):
+                continue
             whose = beside = None
+            # In group accounts only the consolidated statement, even on a whole page.
+            if topic == "sofa" and group_accounts and owner(h) == "company":
+                continue
             if side is not None:
                 whose = owner(h)
                 # the other half's heading, if it holds the same statement
@@ -273,6 +282,12 @@ def choose(texts: list[str], sector: str | None = None,
             scored.append((not restatement_note(h, t), 1 if must[topic].search(t) else 0,
                            2 if _GROUP.search(h) else 1, figures, i, ref))
         scored.sort(key=lambda s: s[:5], reverse=True)
+        if topic == "sofa" and group_accounts:
+            if any(s[2] == 2 for s in scored):
+                scored = [s for s in scored if s[2] == 2]
+            elif len(scored) > 1:  # two statements, neither saying it is the group's
+                scored = [(*s[:-1], [s[-1], None, True] if isinstance(s[-1], int) else s[-1])
+                          for s in scored]
         chosen[topic] = [s[-1] for s in scored[:3]]
     return chosen
 

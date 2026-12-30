@@ -19,8 +19,10 @@ INSURER_SIC = frozenset({"65110", "65120", "65201", "65202"})
 # "revenue" can be all the interest it receives, and its balance sheet cash is narrower
 # than other companies' cash. The last four belong to banks or insurers only.
 NOT_APPLICABLE: dict[Sector | None, frozenset[str]] = {
-    "bank": frozenset({"turnover", "cash", "insurance_revenue", "gross_written_premiums"}),
-    "insurer": frozenset({"turnover", "cash", "total_income", "customer_deposits"}),
+    "bank": frozenset({"turnover", "cash", "insurance_revenue", "gross_written_premiums",
+                       "charity_income", "charity_net_income"}),
+    "insurer": frozenset({"turnover", "cash", "total_income", "customer_deposits",
+                          "charity_income", "charity_net_income"}),
     None: frozenset({"total_income", "customer_deposits", "insurance_revenue", "gross_written_premiums"}),
 }
 
@@ -35,6 +37,24 @@ HEADLINE: dict[Sector | None, tuple[tuple[str, str], ...]] = {
     None: (("turnover", "Turnover"), ("profit_loss", "Profit"), ("net_assets", "Net assets"),
            ("cash", "Cash")),
 }
+
+
+# A charity has no turnover or profit of its own to show: these take their places.
+CHARITY_HEADLINE = (("charity_income", "Charity income"),
+                    ("charity_net_income", "Net income/(spending)"))
+
+
+def headline(sector: Sector | None, periods: Iterable[object] = ()) -> tuple[tuple[str, str], ...]:
+    """HEADLINE for these FinancialPeriods: a charity's income in place of turnover and profit,
+    which stay only if some year (a tagged filing) still has them."""
+    periods = list(periods)
+    charity = any(getattr(p, name) is not None for p in periods for name, _ in CHARITY_HEADLINE)
+    if sector or not charity:
+        return HEADLINE[sector]
+    rest = tuple((name, label) for name, label in HEADLINE[None]
+                 if name not in ("turnover", "profit_loss")
+                 or any(getattr(p, name) is not None for p in periods))
+    return CHARITY_HEADLINE + rest
 
 
 def sector_of(sic_codes: Iterable[str]) -> Sector | None:

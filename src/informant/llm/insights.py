@@ -84,6 +84,9 @@ def _line(label: str, value: Any) -> str | None:
 
 MAX_YEARS = 11  # ten filings, each with its year before
 
+CHARITY_NOTE = ("This is a charity: charity_income is everything it received, donations and "
+                "grants included, not turnover; charity_net_income is income less "
+                "expenditure, not profit.")
 SECTOR_NOTES = {
     "bank": "This is a bank: it has no turnover. total_income is after interest paid; net_assets "
             "is total equity. Profit is statutory, before tax.",
@@ -127,8 +130,10 @@ def build_brief(p: CompanyProfile) -> str:
             out.append("Figures marked (unverified) may be misread from a PDF: draw no conclusion from them.")
         if p.sector:
             out.append(SECTOR_NOTES[p.sector])
+        if p.charity:
+            out.append(CHARITY_NOTE)
         # net_assets is total equity; for a bank or insurer "turnover" and "cash" are always empty.
-        names = ("turnover", "total_income", "insurance_revenue", "gross_written_premiums",
+        names = ("turnover", "charity_income", "charity_net_income", "total_income", "insurance_revenue", "gross_written_premiums",
                  "profit_before_tax" if p.sector else "profit_loss", "net_assets",
                  "customer_deposits", "cash", "total_assets")
         for per in fin.periods[:MAX_YEARS]:

@@ -19,7 +19,7 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 from .schema import CompanyProfile
-from .sectors import HEADLINE
+from .sectors import headline
 
 Kind = Literal["added", "removed", "changed"]
 
@@ -139,19 +139,19 @@ def compare(old: CompanyProfile, new: CompanyProfile) -> Comparison:
     if d.checked("financials", lambda p: p.financials.sources):
         # Unverified figures are left out on both sides: a misread isn't a restatement.
         old_periods = {p.period_end: p.verified() for p in old.financials.periods}
-        headline = HEADLINE[new.sector]
+        columns = headline(new.sector, new.financials.periods)
         for period in [p.verified() for p in new.financials.periods]:
             before = old_periods.get(period.period_end)
             if before is None:
                 # An insurer's accounts give one top line or the other: don't list the absent one.
                 figures = ", ".join(
-                    f"{label.lower()} {_money(getattr(period, name))}" for name, label in headline
+                    f"{label.lower()} {_money(getattr(period, name))}" for name, label in columns
                     if name != "cash" and (getattr(period, name) is not None
                                            or name not in ("insurance_revenue", "gross_written_premiums")))
                 d.add("financials", "added", f"accounts for {period.period_end}: {figures}, "
                       f"employees {period.employees if period.employees is not None else 'n/a'}")
                 continue
-            for field, label in (*headline, ("employees", "Employees")):
+            for field, label in (*columns, ("employees", "Employees")):
                 b, a = getattr(before, field), getattr(period, field)
                 if b != a and not (b is None or a is None):  # a restatement
                     d.add("financials", "changed", f"{period.period_end} {label.lower()} "

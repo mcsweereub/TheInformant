@@ -61,6 +61,8 @@ class Row:
     label: str
     values: dict[int, tuple[float, int, str]]  # column index -> (value, decimals, raw token)
     y: float
+    # charity statements only (scan_sofa.py): by column, do the fund columns add up to the total?
+    funds: dict[int, bool] = field(default_factory=dict)
 
 
 @dataclass
@@ -372,13 +374,23 @@ LABELS: dict[str, list[re.Pattern[str]]] = {
         r"^net (assets|liabilities)\b(?!.*excluding)",
         r"^(total )?members['’]? funds$",  # mutuals have members, not shareholders
         r"^(total )?capital and reserves$"),
+    # A charity's Statement of Financial Activities (scan_sofa.py).
+    "charity_income": _patterns(
+        r"^total income( and endowments)?$", r"^total incoming resources$"),
+    "charity_net_income": _patterns(
+        # The statement's own "net income/(expenditure)" line first; "before ..." lines only
+        # when there is no other. "Net movement in funds" is a different figure.
+        r"^net [()/ ]*(income|expenditure|incoming|outgoing)(?!.*(before|from|asset))",
+        r"^net [()/ ]*(income|expenditure|incoming|outgoing).*before (transfers|tax)",
+        r"^net [()/ ]*(income|expenditure|incoming|outgoing)(?!.*(from|asset))"),
     "cash": _patterns(
         r"^cash (at bank|and cash equivalents|in hand)", r"^cash$", r"^cash and short[- ]term deposits",
         r"^cash and balances at central banks?"),
 }
 STATEMENT_OF = {"total_income": "pl", "insurance_revenue": "pl", "gross_written_premiums": "pl",
                 "customer_deposits": "bs", "turnover": "pl", "operating_profit": "pl", "profit_before_tax": "pl",
-                "profit_after_tax": "pl", "net_assets": "bs", "cash": "bs"}
+                "profit_after_tax": "pl", "net_assets": "bs", "cash": "bs",
+                "charity_income": "sofa", "charity_net_income": "sofa"}
 
 
 def clean_label(label: str) -> str:
@@ -510,10 +522,40 @@ def _value(table: Table, row: Row, slot: str) -> float | None:
     return None
 
 
+def _check_sofa(sofa: Table, figs: dict[tuple[str, str], Figure], year: str) -> None:
+    from .scan_sofa import net_of_rows  # it imports this module
+
+    col = next((i for i, (_, name) in enumerate(sofa.columns) if name == year), None)
+    for name in ("charity_income", "charity_net_income"):
+        if col is None or (name, year) not in figs:
+            continue
+        row = next(r for r in pick(sofa, name) if col in r.values)
+        if col in row.funds:
+            if row.funds[col]:
+                figs[(name, year)].checks.append("fund columns add up to the total")
+            else:
+                figs[(name, year)].failed.append("fund columns don't add up to the total")
+    if col is None or ("charity_net_income", year) not in figs:
+        return
+    net = next(r for r in pick(sofa, "charity_net_income") if col in r.values)
+    expected = net_of_rows(sofa.rows, net, col)
+    if not expected:
+        return
+    value, decimals, _ = net.values[col]
+    if any(close(e, value, decimals) for e in expected):
+        for name in ("charity_income", "charity_net_income"):
+            if (name, year) in figs:
+                figs[(name, year)].checks.append("income - expenditure = net income")
+    else:
+        figs[("charity_net_income", year)].failed.append("income - expenditure != net income")
+
+
 def _check(tables: dict[str, Table], figs: dict[tuple[str, str], Figure]) -> None:
-    bs, pl = tables.get("bs"), tables.get("pl")
+    bs, pl, sofa = tables.get("bs"), tables.get("pl"), tables.get("sofa")
     years = {y for (_, y) in figs}
     for year in years:
+        if sofa is not None:
+            _check_sofa(sofa, figs, year)
         # Net assets must equal total equity (two different rows on the balance sheet).
         if bs is not None and ("net_assets", year) in figs:
             na = pick(bs, "net_assets")
