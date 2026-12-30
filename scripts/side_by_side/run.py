@@ -20,6 +20,7 @@ import threading
 import time
 from dataclasses import asdict
 from datetime import date
+from functools import partial
 from pathlib import Path
 
 import pytesseract
@@ -85,6 +86,28 @@ def cache_ocr(data: Path) -> None:
     ocr.rapid_words = back.rapid_words = rapid
 
 
+class Texts:
+    """Keeps what the page finder saw of each filing in DATA_DIR/texts/<number>/<made_up>.json, so
+    another way of choosing pages can be tried in seconds (choices.py)."""
+
+    def __init__(self, folder: Path) -> None:
+        self.folder, self.ref = folder, ""
+        self.real, ocr.choose = ocr.choose, self.choose
+        self.looks: list = []
+
+    def load(self, ref: str, path: Path, group: bool) -> bytes:
+        self.ref, self.group, self.looks = ref, group, []
+        return path.read_bytes()
+
+    def choose(self, texts, sector=None, units=None, *more):
+        self.looks.append(texts)
+        target = self.folder / f"{self.ref}.json"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps({"sector": sector, "group": self.group, "units": units,
+                                      "looks": self.looks}), encoding="utf-8")
+        return self.real(texts, sector, units, *more)
+
+
 class Memory:
     """The reader's cache interface, so we can see what each engine read."""
 
@@ -108,6 +131,7 @@ def main() -> None:
     part, workers = option("--part"), option("--workers")
     sample, data, target, only = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]), set(sys.argv[4:])
     cache_ocr(data)
+    seen = Texts(data / ("texts" if hasattr(back.Filing, "group") else "texts-before"))
     chosen = [c for c in companies(sample) if not only or c["number"] in only]
     if part:
         k, n = map(int, part.split("/"))
@@ -119,9 +143,11 @@ def main() -> None:
         for f in company["filings"]:
             path = data / "sample" / number / f"{f['made_up']}.pdf"
             ref = f"{number}/{f['made_up']}"
-            filing = back.Filing(date.fromisoformat(f["made_up"]), f["filed"], ref, ref, path.read_bytes)
+            group = "group" in f["description"].lower()
+            filing = back.Filing(date.fromisoformat(f["made_up"]), f["filed"], ref, ref,
+                                 partial(seen.load, ref, path, group))
             if hasattr(filing, "group"):  # not in a saved copy from before it was added
-                filing.group = "group" in f["description"].lower()
+                filing.group = group
             filings.append(filing)
         periods, notes = back.backfill(filings, cache=memory, sector=sector_of(company["sic"]),
                                        workers=int(workers) if workers else None)
