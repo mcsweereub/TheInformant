@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
 from .sectors import NOT_APPLICABLE, Sector, sector_of
 
-SCHEMA_VERSION = "0.25.0"
+SCHEMA_VERSION = "0.26.0"
 
 SourceName = Literal[
     "companies_house",
@@ -226,6 +226,9 @@ class FinancialPeriod(BaseModel):
     # Names of the figures above that no line of the accounts prints: added up from the
     # statement's rows (a statutory bank's total income, or equity). Label them so.
     calculated: list[str] = Field(default_factory=list)
+    # Names of the figures above that were read from pages (a scan or a PDF), not from
+    # tagged data, whether or not they passed a check. A tagged ("ixbrl") year can hold some.
+    from_pages: list[str] = Field(default_factory=list)
 
     def verified(self) -> FinancialPeriod:
         """A copy with the unverified figures removed, for anything that acts on figures."""
@@ -1066,11 +1069,19 @@ class CompanyProfile(BaseModel):
         after each step that adds figures."""
         fin = self.financials
         drop = NOT_APPLICABLE[self.sector]
+        version = tuple(int(x) for x in self.schema_version.split(".")[:2])
         # Before 0.19, figures read from PDFs had no check and weren't marked.
-        if tuple(int(x) for x in self.schema_version.split(".")[:2]) < (0, 19):
+        if version < (0, 19):
             for period in fin.periods:
                 if period.method in ("ocr", "annual_report"):
                     period.unverified = [n for n in PERIOD_FIGURES if getattr(period, n) is not None]
+        # Before 0.26, from_pages wasn't recorded. All of a scanned or PDF year came from pages;
+        # in a tagged year only the unverified figures are known to have.
+        if version < (0, 26):
+            for period in fin.periods:
+                known = ([n for n in PERIOD_FIGURES if getattr(period, n) is not None]
+                         if period.method in ("ocr", "annual_report") else period.unverified)
+                period.from_pages += [n for n in known if n not in period.from_pages]
         for driver in fin.drivers:  # a bank's "revenue" is not a charted turnover
             driver.metrics = [m for m in driver.metrics if m not in drop]
         if any(p.turnover is not None for p in fin.periods):  # a later step found one
@@ -1080,11 +1091,13 @@ class CompanyProfile(BaseModel):
                 setattr(period, name, None)
             period.unverified = [n for n in period.unverified if n not in drop]
             period.calculated = [n for n in period.calculated if n not in drop]
+            period.from_pages = [n for n in period.from_pages if n not in drop]
             # Total equity is shown from net_assets; some filings only tag it as equity.
             if self.sector and period.net_assets is None and period.equity is not None:
                 period.net_assets = period.equity
-                if "equity" in period.unverified:
-                    period.unverified.append("net_assets")
+                for names in (period.unverified, period.from_pages):
+                    if "equity" in names:
+                        names.append("net_assets")
         if self.sector:
             fin.notes = [n for n in fin.notes if not n.startswith("no turnover figure")]
         return self
