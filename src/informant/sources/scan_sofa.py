@@ -44,7 +44,13 @@ _NET = re.compile(r"^net\s*[()/ ]*(income|expenditure|incoming|outgoing)", re.I)
 NET_MOVEMENT = re.compile(
     r"^net\s*movement\s*(in|of)\s*(total\s*)?funds?\s*before\s*(all\s*)?other\s*"
     r"(recogni[sz]ed\s*)?(gains|losses|\(losses|\(gains)", re.I)
-_INVESTMENT_MOVE = re.compile(r"(invest|realised).*(gain|loss)|(gain|loss).*(invest|realised)", re.I)
+_INVESTMENT_MOVE = re.compile(
+    r"(invest|realised).*(gain|loss)|(gain|loss).*(invest|realised)"
+    r"|(revaluation|(market|fair)\s*value).*invest|invest.*(revaluation|(market|fair)\s*value)", re.I)
+# "Net income before transfers" or "before tax" is shown as it is. Any other "before ..." may be
+# before investment gains (see _check_before).
+_BEFORE_TRANSFERS_OR_TAX = re.compile(
+    r"before\s*(transfers|tax)(?!.*(gain|loss|invest|recogni|revalu))", re.I)
 
 
 def _is_figure(text: str) -> bool:
@@ -147,8 +153,10 @@ def parse_sofa(words: list[Word], page_width: float, page_height: float) -> Tabl
         label = " ".join(label_words).strip(" .:;,-_")
         if not label and cells and all(YEAR.match(c[2]) for c in cells.values()):
             continue  # the years under the headings
-        if label[:1].islower() and pending:  # a label wrapped onto a second line
-            label = f"{pending} {label}"
+        # A label wrapped onto a second line. Or investment gains whose figures a skewed scan put
+        # on their own line, which _check_before must not miss.
+        if pending and (label[:1].islower() or not label and _INVESTMENT_MOVE.search(pending)):
+            label = f"{pending} {label}".strip()
         if not cells:
             name = clean_label(label)
             if _IN.search(name) or _OUT.search(name):
@@ -180,6 +188,7 @@ def parse_sofa(words: list[Word], page_width: float, page_height: float) -> Tabl
     restore_decimals(rows)
     _sign_net_rows(rows)
     _check_movement(rows)
+    _check_before(rows)
     unit, stated = unit_and_source(words, header_y, page_height)
     names = ("cur", "prior")
     return Table([(columns[i], names[slot]) for slot, i in enumerate(chosen)], unit, rows, header_y,
@@ -212,6 +221,12 @@ def net_of_rows(rows: list[Row], net: Row, col: int) -> list[float]:
     return [before + sum(moves), before]
 
 
+def _gains_below(rows: list[Row], net: Row, col: int) -> bool:
+    """Whether a non-zero investment gain or loss is printed below `net`, so is not in it."""
+    return any(r.y > net.y and r.values.get(col, (0,))[0] and _INVESTMENT_MOVE.search(r.label)
+               for r in rows)
+
+
 def _check_movement(rows: list[Row]) -> None:
     """Keep a "net movement in funds before other recognised gains" figure only where it is
     certainly net income: income less expenditure, plus the gains and tax above it, with no
@@ -221,10 +236,26 @@ def _check_movement(rows: list[Row]) -> None:
             continue
         for col, (value, decimals, _) in list(row.values.items()):
             expected = net_of_rows(rows, row, col)[:1]  # with the gains, not without
-            later = any(r.y > row.y and r.values.get(col, (0,))[0]
-                        and _INVESTMENT_MOVE.search(r.label) for r in rows)
-            if later or not any(close(e, value, decimals) for e in expected):
+            if _gains_below(rows, row, col) or not any(close(e, value, decimals) for e in expected):
                 del row.values[col]
+
+
+def _check_before(rows: list[Row]) -> None:
+    """Drop a "net income before ..." figure that leaves out an investment gain or loss: the SORP
+    puts those above net income. A net income line with no "before" is preferred anyway
+    (scan_table.py). Failing that, a movement line further down that passed _check_movement is
+    used, for both years, so the whole "before" line goes."""
+    for row in rows:
+        name = clean_label(row.label)
+        if not (_NET.search(name) and re.search("before", name, re.I)) \
+                or _BEFORE_TRANSFERS_OR_TAX.search(name):
+            continue
+        left_out = [col for col in row.values if _gains_below(rows, row, col)]
+        if left_out and any(r.y > row.y and r.values and NET_MOVEMENT.search(clean_label(r.label))
+                            for r in rows):
+            left_out = list(row.values)
+        for col in left_out:
+            del row.values[col]
 
 
 def _sign_net_rows(rows: list[Row]) -> None:

@@ -315,3 +315,72 @@ def test_a_movement_line_above_the_investment_gains_is_not_net_income():
     assert net_values(words) == {"cur": -100_000, "prior": 110_000}  # there are no gains at all
     words += row("Net gains on investments", 830, "20,000", "-", "20,000", "10,000")
     assert net_values(words) == {}
+
+
+# --- "net income before ..." lines, where there is no plain net income line -------------------------
+
+BEFORE_GAINS = "Net (expenditure)/income before gains/(losses) on investments"
+OTHER_GAINS = "Net incoming resources before other recognised gains"
+WITHOUT_GAINS = {"cur": -100_000, "prior": 110_000}
+
+
+def before_line(line, gains=("20,000", "-", "20,000", "10,000"), label="Net gains on investments"):
+    """No gains above the net line, which is income less expenditure; `gains` printed below it."""
+    words = without(without(without(statement(net=line), 750), 850), 900)  # room for the lines below
+    words = [x for x in words if not (x.y0 == 800 and x.x1 in (TOTAL, LAST))]
+    words += [w("(100,000)", TOTAL, 800), w("110,000", LAST, 800)]
+    return words + (row(label, 860, *gains) if gains else [])
+
+
+@pytest.mark.parametrize("line", [BEFORE_GAINS, OTHER_GAINS, "Net expenditure before investment gains",
+                                  "Net income/(expenditure) before transfers and investment gains",
+                                  "Net income/(expenditure) before"])
+def test_a_line_before_the_investment_gains_is_not_net_income(line):
+    assert net_values(before_line(line)) == {}
+
+
+@pytest.mark.parametrize("label", ["Losses on investment assets", "Unrealised gains",
+                                   "Revaluation of investments", "Change in market value of investments"])
+def test_investment_gains_under_their_other_names(label):
+    assert net_values(before_line(BEFORE_GAINS, label=label)) == {}
+
+
+@pytest.mark.parametrize("gains", [None, ("-", "-", "-", "-")])
+def test_a_line_before_gains_is_shown_when_there_are_none(gains):
+    assert net_values(before_line(BEFORE_GAINS, gains)) == WITHOUT_GAINS
+
+
+def test_each_years_gains_are_looked_at_separately():
+    words = before_line(BEFORE_GAINS, ("20,000", "-", "20,000", "-"))
+    assert net_values(words) == {"prior": 110_000}
+
+
+def test_a_line_before_gains_is_shown_when_they_are_counted_above_it():
+    assert net_values(statement(net=OTHER_GAINS)) == {"cur": -80_000, "prior": 120_000}
+
+
+def test_a_revaluation_of_fixed_assets_below_is_not_an_investment_gain():
+    words = before_line(OTHER_GAINS, label="Gains on revaluation of fixed assets")
+    assert net_values(words) == WITHOUT_GAINS
+
+
+@pytest.mark.parametrize("line", ["Net income/(expenditure) before transfers",
+                                  "Net income/(expenditure) before tax"])
+def test_lines_before_transfers_or_tax_are_read_as_before(line):
+    assert net_values(before_line(line)) == WITHOUT_GAINS
+
+
+def test_a_net_income_line_after_the_gains_is_used_instead():
+    words = before_line(BEFORE_GAINS) + row("Net income/(expenditure)", 960, "", "", "(80,000)", "120,000")
+    assert net_values(words) == {"cur": -80_000, "prior": 120_000}
+
+
+@pytest.mark.parametrize("gains, prior", [("10,000", 120_000), ("-", 110_000)])
+def test_a_movement_line_after_the_gains_is_used_instead(gains, prior):
+    words = before_line(BEFORE_GAINS, ("20,000", "-", "20,000", gains))
+    words += row(MOVEMENT, 960, "", "", "(80,000)", f"{prior:,}")
+    assert net_values(words) == {"cur": -80_000, "prior": prior}
+
+
+def test_gains_whose_figures_are_split_from_their_label_still_count():
+    assert net_values(split_from_its_label(before_line(BEFORE_GAINS), 860, by=45)) == {}

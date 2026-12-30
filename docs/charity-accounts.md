@@ -27,6 +27,21 @@ It is read only when there is no net income/(expenditure) line, and each year's 
 
 Otherwise that year shows no net figure. "Net movement in funds before transfers" is not read.
 
+### "Net income before ..." lines
+
+Where there is no plain net income line, a "net income/(expenditure) before ..." or "net incoming
+resources before ..." line is read. Table 2 puts investment gains **above** net income, so a year
+of such a line is not shown if a non-zero investment gain or loss is printed below it ("before
+gains on investments", or "before other recognised gains" with investment gains under it).
+Revaluations of fixed assets and pension gains below the line don't count.
+
+- A later line that includes the gains is used instead if it is one read anyway: a net income line
+  with no "before" (always preferred), or "Net movement in funds before other recognised gains"
+  passing the checks above (then used for both years). Plain "Net movement in funds" is not, as it
+  also holds other recognised gains, so such a statement shows no net figure.
+- "Before transfers" and "before tax" lines are shown whatever is below them. Where investment
+  gains are printed after "before transfers" (older layouts can do this), the figure leaves them out.
+
 Sources: the SORP's section 4 as published by Chartered Accountants Ireland, which is the 2015
 text ([Table 2](https://charteredaccountants.ie/chariotindex/text/cc_sorp_frs102/57.html),
 [transfers](https://charteredaccountants.ie/chariotindex/text/cc_sorp_frs102/75.html)). The
@@ -115,6 +130,8 @@ reading) and `debug.py` (the words and rows on one page).
 ## Known gaps
 
 - Small charities filing tagged (iXBRL) accounts get no charity fields.
+- Investment gains below a "before" line are recognised by their label. A label lost in the scan,
+  or one worded some other way, is missed and the figure is shown without them.
 - A statement whose only net line is "Net movement in funds before transfers", or any other
   wording not listed above, gives no net figure.
 - An unlabelled total is not shown if a line above it was misread, or if the section has
