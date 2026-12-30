@@ -281,18 +281,23 @@ def choose(texts: list[str], sector: str | None = None,
     units = units or [(i, None) for i in range(len(texts))]
     must = {**MUST, "pl": SECTOR_PL.get(sector, MUST["pl"])}
     headings = {topic: [heading(t, pattern) for t in texts] for topic, pattern in TOPICS.items()}
-    # A sideways half's heading is judged more loosely (owner), as it was measured.
-    group_accounts = group or any(h and (says_group(h) if units[i][1] is None else owner(h) == "group")
-                                  for found in headings.values() for i, h in enumerate(found))
     figures = [len(_NUMBER.findall(t)) for t in texts]
+    # Sideways halves and charities are judged by any heading that says group, as was measured.
+    group_accounts = group or any(h and owner(h) == "group" for found in headings.values() for h in found)
+    # Whole pages more strictly. A subsidiary's own accounts can have its parent's group accounts
+    # attached (measured: 00876412), so its own statements coming well before settle it.
+    stated = [(units[i][0], says_group(h)) for topic in TOPICS for i, h in enumerate(headings[topic])
+              if h and figures[i] >= 12 and must[topic].search(texts[i])]
+    first = min((n for n, theirs in stated if theirs), default=None)
+    group_pages = group or (first is not None and not any(n < first - NEAR for n, theirs in stated if not theirs))
     # A charity has no profit and loss account to read, even if its statement can't be used: a
     # summary elsewhere would put its income under "turnover".
     charity = not sector and any(
         h and figures[i] >= 12 and not re.search(r"notes? to|contents|continued|comparative|prior (year|period)", h, re.I)
         for i, h in enumerate(headings["sofa"]))
 
-    def ranked(topic: str, beside_pages: list[int]) -> list[PageRef]:
-        """`beside_pages`: where the group's other statements are, if known."""
+    def ranked(topic: str, beside_pages: list[int]) -> list[tuple[int, PageRef]]:
+        """[(which text, the page)]. `beside_pages`: where the group's other statements are, if known."""
         found = headings[topic]
         scored = []
         for i, t in enumerate(texts):
@@ -322,7 +327,7 @@ def choose(texts: list[str], sector: str | None = None,
                         or (mine is None and beside and owner(beside) == "group"):
                     continue
                 unsure = mine is None and beside is not None and owner(beside) is None
-            elif group_accounts and topic != "sofa":
+            elif group_pages and topic != "sofa":
                 whose = {"group": 2, "company": 0}.get(page_owner(h, t), 1)
                 # A plain heading with no other statement to place it by could be anyone's.
                 unsure = whose == 0 or away > NEAR or (topic == "bs" and whose == 1 and not beside_pages)
@@ -334,7 +339,7 @@ def choose(texts: list[str], sector: str | None = None,
             # comes after a page that does: a summary of several years often leaves it out.
             if not fits and sector and topic == "bs" and re.search("total liabilities", t, re.I):
                 fits = 1
-            judged = group_accounts and side is None and topic != "sofa"
+            judged = group_pages and side is None and topic != "sofa"
             scored.append((whose > 0, not restatement_note(h, t), fits, away <= NEAR,
                            whose == 2 if judged else bool(_GROUP.search(h)), figures[i], i, ref))
         scored.sort(key=lambda s: s[:7], reverse=True)
@@ -343,13 +348,20 @@ def choose(texts: list[str], sector: str | None = None,
                 scored = [s for s in scored if s[4]]
             elif len(scored) > 1:  # two statements, neither saying it is the group's
                 scored = [(*s[:-1], [s[-1], None, True] if isinstance(s[-1], int) else s[-1]) for s in scored]
-        return [s[-1] for s in scored[:3]]
+        return [(s[-2], s[-1]) for s in scored[:3]]
 
     chosen = {topic: [] if topic == "pl" and charity else ranked(topic, []) for topic in ("pl", "cf", "sofa")}
-    # Only statements that are the group's own say where its balance sheet should be.
-    anchors = [refs[0] if isinstance(refs[0], int) else refs[0][0]
-               for refs in chosen.values() if refs and not is_unsure(refs[0])] if group_accounts else []
-    return {"pl": chosen["pl"], "bs": ranked("bs", anchors), "cf": chosen["cf"], "sofa": chosen["sofa"]}
+    # Only statements that may be the group's own say where its balance sheet should be, and not a
+    # "detailed profit and loss account", which is printed at the very end.
+    anchors = []
+    for topic, found in chosen.items() if group_pages else ():
+        sure = [(i, ref) for i, ref in found if not is_unsure(ref)
+                and not re.search("detailed", headings[topic][i] or "", re.I)]
+        full = [(i, ref) for i, ref in sure if must[topic].search(texts[i])]
+        theirs = [(i, ref) for i, ref in full if says_group(headings[topic][i] or "")]
+        anchors += [units[i][0] for i, _ in theirs or full or sure[:1]]
+    chosen["bs"] = ranked("bs", anchors)
+    return {topic: [ref for _, ref in chosen[topic]] for topic in TOPICS}
 
 
 def find_pages(pdf: ScanPdf, workers: int, sector: str | None = None,

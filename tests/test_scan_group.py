@@ -159,3 +159,19 @@ def test_a_charitys_statement_of_activities_places_its_balance_sheet_too():
     texts[8] = f"Consolidated Statement of Financial Activities\nTotal income\n{FIGURES}"
     texts[9], texts[30] = f"Balance sheet\n{SHEET}", f"Balance sheet\n{FIGURES}\n{SHEET}"
     assert choose(texts)["bs"][0] == 9
+
+
+def test_a_parents_group_accounts_attached_at_the_back_dont_make_it_a_group():
+    # as in 00876412's 2025 filing
+    texts = [OTHER] * 90
+    texts[15], texts[17] = INCOME.replace("Consolidated income", "Income"), f"Balance sheet\n{SHEET}"
+    texts[82], texts[84] = INCOME, f"Consolidated balance sheets\n{FIGURES}"
+    assert choose(texts)["bs"][0] == 17
+
+
+def test_a_detailed_profit_and_loss_account_doesnt_say_where_the_balance_sheet_is():
+    # as in 06861426's 2024 filing: more figures than the real statement, printed at the end
+    texts = [OTHER] * 40
+    texts[11], texts[12] = INCOME.replace("Consolidated income", "Income"), f"Balance sheet\n{SHEET}"
+    texts[23] = INCOME.replace("Consolidated income statement", f"Detailed profit and loss account\n{FIGURES}")
+    assert choose(texts, group=True)["bs"] == [12]
