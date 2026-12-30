@@ -3,7 +3,7 @@ pages are invented, shaped like the ones that went wrong. No real OCR."""
 
 from datetime import date
 
-from informant.sources.scan_backfill import combine, currency_of, merge_engines
+from informant.sources.scan_backfill import combine, currency_of, merge_engines, share_headings
 from informant.sources.scan_ocr import Word, choose
 from informant.sources.scan_table import find_columns, join_lost_points, parse_table, unit_and_source
 
@@ -152,3 +152,18 @@ def test_a_numbered_note_ranks_below_the_statement():
             f"{rows}\nProfit before taxation 1,000")
     real = f"Group income statement\nRevenue 9,000\nProfit before taxation 1,000\n{rows[:200]}"
     assert choose([note, real])["pl"][0] == 1
+
+
+def test_year_headings_with_specks_or_beside_a_notes_heading_are_found():
+    for line in (("2024", "‘2023"), ("NOTES", "31.3.25", "31.3.24")):
+        columns, _ = find_columns([_tokens(*line)])
+        assert len(columns) == 2
+
+
+def test_a_heading_one_engine_read_counts_for_the_same_page_and_unit():
+    def engine(stated, page=3, unit="thousands"):
+        return {"readings": {"cash/cur": _reading(stated=stated, page=page, unit=unit)}}
+
+    shared = share_headings({"tess4": engine(True), "tess6": engine(False), "rapid": engine(False, unit="units")})
+    assert shared["tess6"]["readings"]["cash/cur"]["unit_stated"]
+    assert not shared["rapid"]["readings"]["cash/cur"]["unit_stated"]

@@ -32,7 +32,7 @@ from .scan_ocr import (
 from .scan_sofa import parse_sofa
 from .scan_table import STATEMENT_OF, Row, Table, figures_from, parse_number, parse_table, pick
 
-VERSION = 14  # bump when the reading rules change, so cached readings are redone
+VERSION = 15 # bump when the reading rules change, so cached readings are redone
 # The headline figures to look for on each statement, by kind of company.
 WANTED = {
     None: {"pl": ("turnover", "profit_before_tax"), "bs": ("net_assets", "cash"), "cf": ()},
@@ -178,7 +178,7 @@ def read_filing(pdf: ScanPdf, pages: dict[str, list[int]], engine: str,
                                       "failed": f.failed, "page": page_of.get(STATEMENT_OF[name]),
                                       "unsure": f.unsure, "unit_stated": f.unit_stated,
                                       "unit_doubt": f.unit_doubt, "calculated": f.calculated,
-                                      "lost_point": f.lost_point}
+                                      "lost_point": f.lost_point, "unit": f.unit}
     currency = currency_of(seen)
     if currency == "GBP" and not any("£" in w.text for w in seen):
         for reading in readings.values():  # no pound sign anywhere: may not be pounds at all
@@ -237,6 +237,19 @@ def _scale_missed(reading: dict, others) -> bool:
     return not reading.get("unit_stated") and reading["value"] is not None and any(
         o.get("unit_stated") and o["value"] is not None and digits(o) == digits(reading)
         and abs(o["value"]) > 100 * abs(reading["value"]) for o in others)
+
+
+def share_headings(engines: dict[str, dict]) -> dict[str, dict]:
+    """One filing's {engine: {"readings": ...}}. A unit one engine read in a page's headings is
+    stated for the others that read that page in the same unit: often only one of them sees it."""
+    def where(r: dict) -> tuple:
+        return r.get("page"), r.get("unit")
+
+    stated = {where(r) for e in engines.values() for r in e["readings"].values()
+              if r.get("unit_stated") and r.get("unit")}
+    return {name: {**e, "readings": {k: {**r, "unit_stated": True} if where(r) in stated else r
+                                     for k, r in e["readings"].items()}}
+            for name, e in engines.items()}
 
 
 def merge_engines(by_engine: dict[str, dict]) -> dict:
@@ -432,8 +445,9 @@ def backfill(filings: list[Filing], *, cache=None, progress: Callable[[str], Non
     def assemble() -> tuple[list[dict], set[int]]:
         merged = []
         for s in state:
-            keys = sorted({k for result in s["engines"].values() for k in result["readings"]})
-            readings = {k: dict(merge_engines({e: r["readings"][k] for e, r in s["engines"].items()
+            engines = share_headings(s["engines"])
+            keys = sorted({k for result in engines.values() for k in result["readings"]})
+            readings = {k: dict(merge_engines({e: r["readings"][k] for e, r in engines.items()
                                                if k in r["readings"]})) for k in keys}
             f = s["filing"]
             first = s["engines"].get("tess4") or next(iter(s["engines"].values()), {})

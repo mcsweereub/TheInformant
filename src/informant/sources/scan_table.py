@@ -147,7 +147,7 @@ def year_headings(line: list[Word]) -> list[tuple[Word, str]]:
     A trailing "1" is only forgiven beside a year read cleanly."""
     out, barred = [], []
     for w in line:
-        text = w.text.strip(".,*|[]{}!")
+        text = w.text.strip(".,*|[]{}!'\"‘’“”·")  # and specks read as quote marks
         if YEAR.match(text):
             out.append((w, text))
         elif len(text) == 5 and text[-1] in "1Il" and YEAR.match(text[:4]):
@@ -162,7 +162,7 @@ def find_columns(lines: list[list[Word]]) -> tuple[list[tuple[float, str]], floa
         if len(years) < 2:
             # Dates as headings, but not a sentence that happens to hold two dates.
             dates = [(w, m.group(1)) for w in line if (m := DATE.match(w.text.strip(".,*")))]
-            words = [w for w in line if re.fullmatch(r"[A-Za-z]{2,}", w.text) and w.text.lower() != "restated"]
+            words = [w for w in line if re.fullmatch(r"[A-Za-z]{2,}", w.text) and w.text.lower() not in ("restated", "note", "notes")]
             if len(dates) >= 2 and not words:
                 years = [(w, y if len(y) == 4 else "20" + y) for w, y in dates]
         if len(years) >= 2:
@@ -589,6 +589,7 @@ class Figure:
     unit_stated: bool = False  # its page's column headings state the unit used
     unit_doubt: bool = False  # the statements' units differ and this page's headings don't say
     lost_point: bool = False  # a whole number in a table of millions printed to one decimal place
+    unit: str | None = None  # the unit its page was read in
     calculated: bool = False  # no line prints it: added up from the statement's rows
 
 
@@ -634,7 +635,7 @@ def figures_from(tables: dict[str, Table]) -> dict[tuple[str, str], Figure]:
                 out[(name, slot)] = Figure(name, slot, value * scale, raw,
                                            unsure=table.unsure or doubt or lost,
                                            unit_stated=table.unit_stated, unit_doubt=doubt,
-                                           lost_point=lost, calculated=calculated)
+                                           lost_point=lost, unit=table.unit, calculated=calculated)
                 if calculated:
                     out[(name, slot)].checks.append(_CALCULATED_CHECK[name])
     _check(tables, out)
