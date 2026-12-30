@@ -13,7 +13,7 @@ import re
 from dataclasses import dataclass, field
 
 from .scan_ocr import Word, lines_of
-from .scan_spread import group_pair, repeats_a_pair
+from .scan_spread import group_first, group_pair, owners_above, repeats_a_pair
 from .scan_totals import adjusted_columns, total_columns
 
 # --- numbers ---------------------------------------------------------------------------------
@@ -150,6 +150,23 @@ def find_columns(lines: list[list[Word]]) -> tuple[list[tuple[float, str]], floa
     return None
 
 
+def _stepped_years(lines: list[list[Word]], headers: list[tuple[float, str]],
+                   header_y: float) -> list[tuple[float, str]]:
+    """Group and company columns whose years aren't all on one line ("The Group 2025" beside "The
+    Group 2024 Restated"): add the years printed just above or below, over other columns."""
+    out = list(headers)
+    gap = min((b - a for (a, _), (b, _) in zip(headers, headers[1:], strict=False)), default=0.0)
+    height = next(w.y1 - w.y0 for line in lines for w in line)
+    for line in lines:
+        years = [w for w in line if YEAR.match(w.text.strip(".,*"))]
+        if len(years) != len(headers) or not 0 < abs(line[0].yc - header_y) <= 4 * height:
+            continue
+        centres = [((w.x0 + w.x1) / 2, w.text.strip(".,*")) for w in years]
+        if all(abs(x - known) > gap / 2 for x, _ in centres for known, _ in out):
+            out += centres
+    return sorted(out)
+
+
 def columns_from_numbers(words: list[Word], page_width: float) -> list[tuple[float, str]] | None:
     """No year header: find value columns as clusters of right-aligned figures. The two
     leftmost big clusters right of the page middle are this year and last year (UK accounts
@@ -233,6 +250,9 @@ def parse_table(words: list[Word], page_width: float, page_height: float) -> Tab
     right_aligned = unsure = False
     if found:
         headers, header_y = found
+        owned = owners_above(lines, header_y)
+        if owned and len({year for _, year in headers}) == 1:
+            headers = _stepped_years(lines, headers, header_y)
         groups = year_groups([l for _, l in headers])
         clusters = value_clusters(words, page_width, header_y)
         n_periods = max(groups) + 1
@@ -252,6 +272,10 @@ def parse_table(words: list[Word], page_width: float, page_height: float) -> Tab
         else:
             anchors = [(x, g) for (x, _), g in zip(headers, groups, strict=True)]
             years = [year for _, year in headers]
+            if owned and len(set(years)) == 1:
+                unsure = True  # a group and a company column, not this year and last year
+            elif owned and groups == [0, 0, 1, 1] and not group_first(lines, [x for x, _ in headers], header_y):
+                unsure = True
             if repeats_a_pair(years):
                 # Group and company columns. The leftmost pair is read unless the headings
                 # put the group on the right; when they say neither, nothing is certain.

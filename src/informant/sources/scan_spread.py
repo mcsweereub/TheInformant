@@ -91,5 +91,34 @@ def group_pair(lines: list, xs: list[float], header_y: float) -> int | None:
     return votes.pop() if len(votes) == 1 else None
 
 
+# A company's name or number, not a column heading: "Foo Group Limited", "Company number 0123".
+_NAME = re.compile(r"limited|ltd\.?|plc|llp|number.*|no\.?|reg.*", re.I)
+
+
+def owners_above(lines: list, header_y: float) -> bool:
+    """Whether the headings name both a group and a company (or charity...) column."""
+    heights = sorted(w.y1 - w.y0 for line in lines for w in line)
+    h = heights[len(heights) // 2]
+    who = {owner(w.text) for line in lines for w in line if abs(w.yc - header_y) <= 6 * h
+           and not any(_TITLE_WORD.fullmatch(x.text) or _NAME.fullmatch(x.text) for x in line)}
+    return {"group", "company"} <= who
+
+
+def group_first(lines: list, xs: list[float], header_y: float) -> bool:
+    """For "2025 2025 2024 2024", a group and a company column in each year: is the left one of
+    each year headed as the group's? Only then is reading it safe."""
+    heights = sorted(w.y1 - w.y0 for line in lines for w in line)
+    h = heights[len(heights) // 2]
+    votes: dict[int, set] = {}
+    for line in lines:
+        if any(_TITLE_WORD.fullmatch(w.text) or _NAME.fullmatch(w.text) for w in line):
+            continue
+        for w in line:
+            centre, who = (w.x0 + w.x1) / 2, owner(w.text)
+            if who and abs(w.yc - header_y) <= 6 * h and centre > xs[0] - 0.6 * (xs[1] - xs[0]):
+                votes.setdefault(min(range(4), key=lambda i: abs(xs[i] - centre)), set()).add(who)
+    return votes.get(0) == votes.get(2) == {"group"}
+
+
 def repeats_a_pair(years: list[str]) -> bool:
     return len(years) == 4 and years[0] != years[1] and years[:2] == years[2:]

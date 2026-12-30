@@ -9,6 +9,7 @@ from PIL import Image
 from informant.sources import scan_backfill
 from informant.sources.scan_group import looks_like_balance_sheet, page_owner
 from informant.sources.scan_ocr import MUST, QUICK_WIDTH, Word, choose, is_unsure, quick_size
+from informant.sources.scan_table import parse_table, pick
 
 FIGURES = "\n".join(f"Row {n},000 {n + 1},000" for n in range(10, 30))
 SHEET = f"Non-current assets\nCurrent assets\nTotal assets\nCurrent liabilities\nTotal liabilities\n{FIGURES}\n" \
@@ -185,3 +186,44 @@ def test_a_detailed_profit_and_loss_account_doesnt_say_where_the_balance_sheet_i
     texts[11], texts[12] = INCOME.replace("Consolidated income", "Income"), f"Balance sheet\n{SHEET}"
     texts[23] = INCOME.replace("Consolidated income statement", f"Detailed profit and loss account\n{FIGURES}")
     assert choose(texts, group=True)["bs"] == [12]
+
+
+def test_a_margin_naming_another_statement_doesnt_make_the_charitys_sheet_the_groups():
+    # as in 04178503's 2026 filing
+    margin = "Balance Sheet\n31 March 2026\nConsolidated\nStatement\nof Financial\nActivities"
+    assert page_owner("Balance Sheet", f"{margin}\n{FIGURES}\nFunds of the Charity:\nTotal funds 7,594") == "company"
+    assert page_owner("Balance Sheet", f"{margin}\n{FIGURES}\nFunds of the Group:\nTotal funds 8,063") == "group"
+    assert page_owner("Balance Sheet", f"{margin}\n{FIGURES}") is None
+
+
+COLUMNS = (1200, 1500, 1800, 2100)
+
+
+def interleaved(owners, years, stepped=False):
+    """Net assets under a group and a company column for each year. `stepped`: last year's
+    years are printed a line higher than this year's, as in 05976748's 2025 filing."""
+    def at(y, cells):
+        return [Word(t, x - 40, y, x + 40, y + 30, 90.0) for t, x in zip(cells, COLUMNS, strict=True) if t]
+    words = at(200, owners)
+    words += at(240, ["", "", *years[2:]]) + at(280, [*years[:2], "", ""]) if stepped else at(260, years)
+    words += at(320, ["£000"] * 4)
+    for n, label in enumerate(("Intangible", "Debtors", "Cash", "Creditors")):
+        y = 400 + 50 * n
+        words += [Word(label, 100, y, 260, y + 30, 90.0)] + at(y, [f"{k}{n},000" for k in (5, 4, 3, 2)])
+    words += [Word("Net", 100, 700, 160, 730, 90.0), Word("assets", 170, 700, 280, 730, 90.0)]
+    return words + at(700, ["57,203", "50,659", "39,077", "32,364"])
+
+
+@pytest.mark.parametrize("stepped", [False, True])
+def test_a_group_and_a_company_column_for_each_year(stepped):
+    table = parse_table(interleaved(["Group", "Company"] * 2, ["2025", "2025", "2024", "2024"], stepped), 2400, 3000)
+    row = pick(table, "net_assets")[0]
+    by_year = {}
+    for column, value in sorted(row.values.items()):
+        by_year.setdefault(table.columns[column][1], value[0])
+    assert by_year == {"cur": 57203, "prior": 39077} and not table.unsure
+
+
+def test_the_companys_column_on_the_left_is_never_checked():
+    table = parse_table(interleaved(["Company", "Group"] * 2, ["2025", "2025", "2024", "2024"]), 2400, 3000)
+    assert table.unsure

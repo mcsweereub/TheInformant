@@ -31,6 +31,12 @@ _EXEMPTION = re.compile(
     r"\b(of|for|in) the (parent )?company\b", re.I)
 
 _SHEET_HEADING = re.compile(_SHEET, re.I)
+# A page margin may name another statement ("Consolidated Statement of Financial Activities"), so
+# away from a balance sheet's own heading only words touching "balance sheet" count.
+_SHEET_OWNER = [(who, re.compile(p.pattern.replace(_ANY, _SHEET).replace(r"[\w ]*", ""), re.I))
+                for who, p in (("group", _GROUP_HEADING), ("company", _COMPANY_HEADING))]
+# A charity's balance sheet ends with "Funds of the Group" or "Funds of the Charity".
+_FUNDS = re.compile(r"^\W*funds of the (group|charity|company|trust|society|association)\b", re.I | re.M)
 
 
 def _top(text: str) -> list[str]:
@@ -50,14 +56,17 @@ def says_group(heading: str) -> bool:
 def page_owner(heading: str, text: str) -> str | None:
     """"group", "company", or None where the page doesn't say. For use in group accounts."""
     top = " ".join(_top(text)[:6])  # headings wrap: "Company" above "Balance sheet"
-    for where in (heading, top):
-        if _GROUP_HEADING.search(where):
-            return "group"
-        if _COMPANY_HEADING.search(where):
-            return "company"
+    anywhere = [("group", _GROUP_HEADING), ("company", _COMPANY_HEADING)]
+    is_sheet = bool(_SHEET_HEADING.search(heading))
+    for where, patterns in ((heading, anywhere), (top, _SHEET_OWNER if is_sheet else anywhere)):
+        for who, pattern in patterns:
+            if pattern.search(where):
+                return who
+    if is_sheet and (funds := {w.lower() == "group" for w in _FUNDS.findall(text)}):
+        return "group" if True in funds else "company"
     if both_in_columns(text):
         return "group"
-    return "company" if _SHEET_HEADING.search(heading) and _EXEMPTION.search(text) else None
+    return "company" if is_sheet and _EXEMPTION.search(text) else None
 
 
 # Spaces are optional: a quick read runs small print together ("Non-currentassets").
