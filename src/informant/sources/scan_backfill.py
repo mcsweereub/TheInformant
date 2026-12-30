@@ -32,7 +32,7 @@ from .scan_ocr import (
 from .scan_sofa import parse_sofa
 from .scan_table import STATEMENT_OF, Row, Table, figures_from, parse_number, parse_table, pick
 
-VERSION = 12  # bump when the reading rules change, so cached readings are redone
+VERSION = 13  # bump when the reading rules change, so cached readings are redone
 # The headline figures to look for on each statement, by kind of company.
 WANTED = {
     None: {"pl": ("turnover", "profit_before_tax"), "bs": ("net_assets", "cash"), "cf": ()},
