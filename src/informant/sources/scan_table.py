@@ -63,6 +63,7 @@ class Row:
     y: float
     # charity statements only (scan_sofa.py): by column, do the fund columns add up to the total?
     funds: dict[int, bool] = field(default_factory=dict)
+    lost_point: set[int] = field(default_factory=set)  # columns whose figure may be ten times too big
 
 
 @dataclass
@@ -77,8 +78,9 @@ class Table:
 
 UNIT_PATTERNS = [
     # A bare "m" only counts when it follows a "£" token (see detect_unit): on its own it is
-    # usually OCR noise from a box edge (measured: Wates).
-    (re.compile(r"(£|\$|€|e|E|f)\s*['’`]?\s*m(n|illion)?$|millions", re.I), "millions"),
+    # usually OCR noise from a box edge (measured: Wates). "e" and "f" are a misread "£" only at the
+    # start of a word: not the end of "AFM" or "item" (measured: AFM Wealth, shown in millions).
+    (re.compile(r"([£$€]|(?<![A-Za-z])[ef])\s*['’`]?\s*m(n|illion)?$|millions", re.I), "millions"),
     # "000" must not be part of a number: not the end of 500,000, nor the start of a company
     # number such as 00068835 printed under a balance sheet in whole pounds (measured: Reliance).
     (re.compile(r"(£|\$|€|e|f)?\s*['’`]?\s*(?<![\d,.])000(?![,.]?\d)|thousands", re.I), "thousands"),
@@ -121,6 +123,11 @@ def unit_and_source(words: list[Word], header_y: float, height: float) -> tuple[
     for tok in near:
         if unit_of(tok):
             return unit_of(tok), headed
+    # A bare currency sign over the columns means whole pounds. One over each column is a heading,
+    # which beats whatever looks like a unit elsewhere on the page.
+    sign = re.compile(r"[£$€][.:,'`’]?")
+    if headed and sum(bool(sign.fullmatch(t)) for t in near) >= 2:
+        return "units", True
     counts: dict[str, int] = {}
     for w in words:
         u = unit_of(w.text)
@@ -128,8 +135,6 @@ def unit_and_source(words: list[Word], header_y: float, height: float) -> tuple[
             counts[u] = counts.get(u, 0) + 1
     if counts:
         return max(counts, key=counts.get), False
-    # A bare currency sign over the columns means whole pounds.
-    sign = re.compile(r"[£$€][.:,'`’]?")
     if any(sign.fullmatch(w.text) for w in words):
         return "units", headed and any(sign.fullmatch(t) for t in near)
     return None, False
@@ -243,10 +248,33 @@ def join_split_numbers(line: list[Word]) -> list[Word]:
     return out
 
 
+_BEFORE_POINT = re.compile(r"^\(?\d{1,3}(,\d{3})*$")
+_AFTER_POINT = re.compile(r"^[0-9OQ]\)?$")
+
+
+def join_lost_points(line: list[Word]) -> list[Word]:
+    """For a table in millions: a scan that lost a decimal point leaves "233 9" as two words.
+    Join a number to a single digit that follows within the text height."""
+    out: list[Word] = []
+    for w in line:
+        if out:
+            p = out[-1]
+            gap, h = w.x0 - p.x1, max(p.y1 - p.y0, w.y1 - w.y0)
+            if _BEFORE_POINT.match(p.text) and _AFTER_POINT.match(w.text) and 0 <= gap < h:
+                out[-1] = Word(f"{p.text}.{w.text}", p.x0, min(p.y0, w.y0), w.x1, max(p.y1, w.y1),
+                               min(p.conf, w.conf))
+                continue
+        out.append(w)
+    return out
+
+
 def parse_table(words: list[Word], page_width: float, page_height: float) -> Table | None:
     lines = [join_split_numbers(line) for line in lines_of(words)]
     words = [w for line in lines for w in line]
     found = find_columns(lines)
+    if unit_and_source(words, found[1] if found else -1.0, page_height)[0] in ("millions", "billions"):
+        lines = [join_lost_points(line) for line in lines]
+        words = [w for line in lines for w in line]
     right_aligned = unsure = False
     if found:
         headers, header_y = found
@@ -331,6 +359,8 @@ def parse_table(words: list[Word], page_width: float, page_height: float) -> Tab
             columns = columns[:1]
     restore_decimals(rows)
     unit, stated = unit_and_source(words, header_y, page_height)
+    if unit in ("millions", "billions"):
+        _doubt_whole_numbers(rows)
     return Table(columns, unit, rows, header_y, unsure, stated)
 
 
@@ -351,6 +381,19 @@ def restore_decimals(rows: list[Row]) -> None:
         for col, (value, decimals, raw) in list(r.values.items()):
             if decimals == 0 and not DASH.match(raw) and len(re.sub(r"\D", "", raw)) >= 2:
                 r.values[col] = (value / 10, 1, raw + "~")
+
+
+def _doubt_whole_numbers(rows: list[Row]) -> None:
+    """In a table of millions printed to one decimal place, a figure read as a whole number has
+    probably lost its point. Where too few kept theirs for restore_decimals to put it back, remember
+    which these are: they are never shown as checked."""
+    vals = [v for r in rows for v in r.values.values() if not DASH.match(v[2])]
+    # a quarter, so the pence per share rows of a table in whole millions don't count
+    if sum(v[1] == 1 for v in vals) < max(3, 0.25 * len(vals)):
+        return
+    for r in rows:
+        r.lost_point = {col for col, (_, decimals, raw) in r.values.items()
+                        if decimals == 0 and not DASH.match(raw) and len(re.sub(r"\D", "", raw)) >= 2}
 
 
 # --- picking the figures ----------------------------------------------------------------------
@@ -530,6 +573,7 @@ class Figure:
     unsure: bool = False  # may be from the wrong column: no check can clear this
     unit_stated: bool = False  # its page's column headings state the unit used
     unit_doubt: bool = False  # the statements' units differ and this page's headings don't say
+    lost_point: bool = False  # a whole number in a table of millions printed to one decimal place
     calculated: bool = False  # no line prints it: added up from the statement's rows
 
 
@@ -571,9 +615,11 @@ def figures_from(tables: dict[str, Table]) -> dict[tuple[str, str], Figure]:
             slot = slots.get(table.columns[col][1])
             if slot and (name, slot) not in out:
                 doubt = units_differ and not table.unit_stated
-                out[(name, slot)] = Figure(name, slot, value * scale, raw, unsure=table.unsure or doubt,
+                lost = bool(rows) and col in rows[0].lost_point
+                out[(name, slot)] = Figure(name, slot, value * scale, raw,
+                                           unsure=table.unsure or doubt or lost,
                                            unit_stated=table.unit_stated, unit_doubt=doubt,
-                                           calculated=calculated)
+                                           lost_point=lost, calculated=calculated)
                 if calculated:
                     out[(name, slot)].checks.append(_CALCULATED_CHECK[name])
     _check(tables, out)

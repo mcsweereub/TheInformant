@@ -135,7 +135,7 @@ def test_a_printed_equity_total_is_used_as_it_is():
 def test_calculated_figures_stay_labelled_in_the_periods():
     figures = figures_from({"pl": _table(*PL)})
     readings = {f"{n}/{s}": {"value": f.value, "raw": f.raw, "checks": f.checks, "failed": f.failed,
-                             "calculated": f.calculated} for (n, s), f in figures.items()}
+                             "calculated": f.calculated, "unit_stated": f.unit_stated} for (n, s), f in figures.items()}
     periods, _ = combine([{"made_up": date(2025, 12, 31), "filed_on": None, "url": "u",
                            "currency": "GBP", "readings": readings}])
     assert periods[0]["calculated"] == ["total_income"] and periods[0]["unverified"] == []

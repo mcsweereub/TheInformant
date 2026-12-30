@@ -8,7 +8,8 @@ from informant.sources.scan_totals import adjusted_columns, total_columns
 
 
 def reading(value, raw="1,000", checks=(), failed=()):
-    return {"value": value, "raw": raw, "checks": list(checks), "failed": list(failed), "page": 3}
+    return {"value": value, "raw": raw, "checks": list(checks), "failed": list(failed), "page": 3,
+            "unit_stated": True}
 
 
 def filing(year, **readings):

@@ -43,6 +43,10 @@ WANTED = {
 # A charity: its Statement of Financial Activities is read in place of a profit and loss account.
 CHARITY = {"sofa": ("charity_income", "charity_net_income"), "bs": ("net_assets", "cash"), "cf": ()}
 SCHEMA_FIELD = {"profit_after_tax": "profit_loss"}
+# No UK company's accounts hold a figure this large, so one that does is a misread (a wrong unit,
+# usually). Customers' deposits are higher: the largest banks pass a trillion.
+IMPLAUSIBLE = 1e12
+IMPLAUSIBLE_DEPOSITS = 5e12
 # psm 4 and 6 share a recogniser: their agreeing proves nothing. Order = order of preference.
 ENGINES = ("tess4", "tess6", "rapid")
 
@@ -166,7 +170,8 @@ def read_filing(pdf: ScanPdf, pages: dict[str, list[int]], engine: str,
         readings[f"{name}/{slot}"] = {"value": value, "raw": f.raw, "checks": f.checks,
                                       "failed": f.failed, "page": page_of.get(STATEMENT_OF[name]),
                                       "unsure": f.unsure, "unit_stated": f.unit_stated,
-                                      "unit_doubt": f.unit_doubt, "calculated": f.calculated}
+                                      "unit_doubt": f.unit_doubt, "calculated": f.calculated,
+                                      "lost_point": f.lost_point}
     currency = currency_of(seen)
     if currency == "GBP" and not any("£" in w.text for w in seen):
         for reading in readings.values():  # no pound sign anywhere: may not be pounds at all
@@ -212,8 +217,16 @@ def unit_doubted(readings: list[dict]) -> bool:
     return any(r.get("unit_doubt") for r in readings) and not any(r.get("unit_stated") for r in readings)
 
 
+def _point_found(reading: dict, others) -> bool:
+    """Did another engine read the same digits with the decimal point this one lost?"""
+    return bool(reading.get("lost_point")) and any(
+        not o.get("lost_point") and digits(o) == digits(reading) and same(o["value"], reading["value"] / 10)
+        for o in others)
+
+
 def merge_engines(by_engine: dict[str, dict]) -> dict:
     """One filing's readings from several engines, {engine: reading}, for one figure."""
+    by_engine = {e: r for e, r in by_engine.items() if not _point_found(r, by_engine.values())}
     merged = _merge_engines(by_engine)
     alike = [r for r in by_engine.values() if same(r["value"], merged["value"])]
     if unit_doubted(alike):
@@ -277,6 +290,23 @@ def year_before(d: date) -> date:
     return d.replace(year=d.year - 1, day=28 if (d.month, d.day) == (2, 29) else d.day)
 
 
+def _attribute(period: dict, shown: list[tuple[str, int, int | None]], filings: list[dict],
+               end: date) -> None:
+    """Give a year one source: the filing most of its figures came from (on a tie the year's own
+    accounts, else the older filing). The pages are that filing's only; a note names the rest."""
+    best = max({i for _, i, _ in shown},
+               key=lambda i: (sum(j == i for _, j, _ in shown), filings[i]["made_up"] == end, i))
+    source = filings[best]
+    period.update(currency=source["currency"], source_url=source["url"], filed_on=source["filed_on"],
+                  pages=sorted({page for _, i, page in shown if i == best and page}))
+    for i in sorted({i for _, i, _ in shown} - {best}):
+        names = ", ".join(field for field, j, _ in shown if j == i)
+        pages = sorted({page for _, j, page in shown if j == i and page})
+        where = f" (page {', '.join(map(str, pages))})" if pages else ""
+        period["notes"].append(f"{names} to {end}: from the accounts made up to "
+                               f"{filings[i]['made_up']}{where}, not the linked ones")
+
+
 def combine(filings: list[dict], skip: frozenset[str] = frozenset()) -> tuple[list[dict], set[int]]:
     """`filings` newest first: {"made_up": date, "filed_on", "url", "currency", "readings"}.
     Returns (periods newest first, indexes of filings behind an unverified figure)."""
@@ -285,7 +315,7 @@ def combine(filings: list[dict], skip: frozenset[str] = frozenset()) -> tuple[li
         older = filings[i + 1] if i + 1 < len(filings) else None
         adjacent = older is not None and 60 <= (f["made_up"] - older["made_up"]).days <= 550
         prior_end = older["made_up"] if adjacent else year_before(f["made_up"])
-        for key, reading in f["readings"].items():
+        for key, reading in sorted(f["readings"].items()):
             name, slot = key.split("/")
             if name in skip or reading["value"] is None:
                 continue
@@ -294,7 +324,8 @@ def combine(filings: list[dict], skip: frozenset[str] = frozenset()) -> tuple[li
 
     periods: dict[date, dict] = {}
     doubtful: set[int] = set()
-    for (end, name), cell in cells.items():
+    shown: dict[date, list[tuple[str, int, int | None]]] = {}  # (field, which filing, page)
+    for (end, name), cell in sorted(cells.items()):
         own, later = cell.get("own"), cell.get("later")
         note = None
         if own and later and agree(own[1], later[1]):
@@ -320,24 +351,27 @@ def combine(filings: list[dict], skip: frozenset[str] = frozenset()) -> tuple[li
             verified = False
             note = (f"{name} to {end}: the statements seem to use different units and the column "
                     "headings don't say which is right")
-        source = filings[chosen[0]]
-        period = periods.setdefault(end, {"period_end": end.isoformat(), "currency": source["currency"],
-                                          "source_url": source["url"], "filed_on": source["filed_on"],
-                                          "unverified": [], "calculated": [],
-                                          "notes": [], "pages": set()})
+        elif not any(r.get("unit_stated") for r in alike):
+            # a unit picked up elsewhere on the page: only a filing whose headings state it confirms it
+            verified = False
+        limit = IMPLAUSIBLE_DEPOSITS if name == "customer_deposits" else IMPLAUSIBLE
+        if abs(chosen[1]["value"]) >= limit:
+            verified = False
+            note = f"{name} to {end}: too large to be right; the unit was probably misread"
+        period = periods.setdefault(end, {"period_end": end.isoformat(), "unverified": [],
+                                          "calculated": [], "notes": []})
         field = SCHEMA_FIELD.get(name, name)
         period[field] = chosen[1]["value"]
+        shown.setdefault(end, []).append((field, chosen[0], chosen[1].get("page")))
         if chosen[1].get("calculated"):
             period["calculated"].append(field)
-        if chosen[1].get("page"):
-            period["pages"].add(chosen[1]["page"])
         if note:
             period["notes"].append(note)
         if not verified:
             period["unverified"].append(field)
             doubtful.update(pair[0] for pair in (own, later) if pair)
-    for period in periods.values():
-        period["pages"] = sorted(period["pages"])
+    for end, period in periods.items():
+        _attribute(period, shown[end], filings, end)
     # "notes" and "pages" are not FinancialPeriod fields: the caller moves them to fin.notes.
     return [periods[d] for d in sorted(periods, reverse=True)], doubtful
 
@@ -382,7 +416,7 @@ def backfill(filings: list[Filing], *, cache=None, progress: Callable[[str], Non
     def assemble() -> tuple[list[dict], set[int]]:
         merged = []
         for s in state:
-            keys = {k for result in s["engines"].values() for k in result["readings"]}
+            keys = sorted({k for result in s["engines"].values() for k in result["readings"]})
             readings = {k: dict(merge_engines({e: r["readings"][k] for e, r in s["engines"].items()
                                                if k in r["readings"]})) for k in keys}
             f = s["filing"]
