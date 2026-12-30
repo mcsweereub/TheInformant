@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import re
 
-_SHEET = r"(balance sheet|statement of financial posi)"
-_ANY = r"(balance sheet|statement of|income statement|profit and loss|cash ?flow)"
+_SHEET = r"(balance sheet|statements? of financial posi)"
+_ANY = r"(balance sheet|statements? of|income statement|profit and loss|cash ?flow)"
 _WHO = r"(company|parent|charity|society|association|trust)"
 # "Company balance sheet", "Parent Company Statement of Financial Position", "Balance sheet of the
 # company". Not "The Foo Company Limited balance sheet": the word must touch the heading.

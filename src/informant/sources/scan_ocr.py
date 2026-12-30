@@ -198,11 +198,11 @@ def rapid_words(img: Image.Image) -> list[Word]:
 
 _NUMBER = re.compile(r"\(?\d{1,3}(?:[,.]\d{3})+\)?|\(?\d{3,}\)?")
 TOPICS = {
-    "pl": re.compile(r"(income statement|profit and loss|statement of (\w+ )?(comprehensive income|profit or loss"
+    "pl": re.compile(r"(income statement|profit and loss|statements? of (\w+ )?(comprehensive income|profit or loss"
                      r"|income))", re.I),
-    # "posi": a large heading can lose its last letters to OCR (measured: Monzo 2024).
-    "bs": re.compile(r"(balance sheet|statement of financial posi)", re.I),
-    "cf": re.compile(r"(cash ?flow statement|statement of cash ?flows)", re.I),
+    # "statements": the group's and company's in one table. "posi": a large heading can lose its last letters to OCR (measured: Monzo 2024).
+    "bs": re.compile(r"(balance sheet|statements? of financial posi)", re.I),
+    "cf": re.compile(r"(cash ?flow statement|statements? of cash ?flows)", re.I),
     # A charity's. "activit": as above, a large heading can lose its last letters.
     "sofa": re.compile(r"statement of (the )?financial ?acti", re.I),
 }
@@ -290,6 +290,7 @@ def choose(texts: list[str], sector: str | None = None,
               if h and figures[i] >= 12 and must[topic].search(texts[i])]
     first = min((n for n, theirs in stated if theirs), default=None)
     group_pages = group or (first is not None and not any(n < first - NEAR for n, theirs in stated if not theirs))
+    attached = first is not None and not group_pages
     # A charity has no profit and loss account to read, even if its statement can't be used: a
     # summary elsewhere would put its income under "turnover".
     charity = not sector and any(
@@ -331,6 +332,8 @@ def choose(texts: list[str], sector: str | None = None,
                 whose = {"group": 2, "company": 0}.get(page_owner(h, t), 1)
                 # A plain heading with no other statement to place it by could be anyone's.
                 unsure = whose == 0 or away > NEAR or (topic == "bs" and whose == 1 and not beside_pages)
+            elif attached and topic != "sofa" and says_group(h):
+                whose, unsure = 0, True  # the parent's group, not this company
             if figures[i] < 12:
                 continue
             ref: PageRef = number if side is None and not unsure else [number, side, unsure]

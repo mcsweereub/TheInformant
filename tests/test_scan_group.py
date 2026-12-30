@@ -82,6 +82,7 @@ def test_companies_house_can_say_it_is_a_group_when_no_heading_does():
     ("Balance sheet\nGroup Company", "group"),
     ("Consolidated and Society balance sheets", "group"),
     ("Consolidated and \u2018Society balance sheets", "group"),
+    ("Consolidated and Company Statements of Financial Position", "group"),
     ("Group and Academy Trust balance sheets", "group"),
     ("Foo Group and Sons Limited company balance sheet", "company"),
     ("Company balance sheet", "company"),
@@ -105,6 +106,10 @@ def test_words_that_only_look_like_the_company_exemption():
         assert page_owner("Balance sheet", f"Balance sheet\n{FIGURES}\n{line}") is None
     line = "The loss for the financial year dealt with in the accounts of the parent company was 1,000"
     assert page_owner("Balance sheet", f"Balance sheet\n{FIGURES}\n{line}") == "company"
+
+
+def test_a_plural_heading_is_found():
+    assert choose([f"Consolidated and Company Statements of Financial Position\n{SHEET}"], group=True)["bs"] == [0]
 
 
 def test_rows_of_a_note_are_not_a_balance_sheet():
@@ -170,7 +175,8 @@ def test_a_parents_group_accounts_attached_at_the_back_dont_make_it_a_group():
     texts = [OTHER] * 90
     texts[15], texts[17] = INCOME.replace("Consolidated income", "Income"), f"Balance sheet\n{SHEET}"
     texts[82], texts[84] = INCOME, f"Consolidated balance sheets\n{FIGURES}"
-    assert choose(texts)["bs"][0] == 17
+    chosen = choose(texts)
+    assert chosen["bs"] == [17, [84, None, True]] and chosen["pl"] == [15, [82, None, True]]
 
 
 def test_a_detailed_profit_and_loss_account_doesnt_say_where_the_balance_sheet_is():
