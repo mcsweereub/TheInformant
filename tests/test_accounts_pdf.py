@@ -4,6 +4,7 @@ LLM step with its checks. No real downloads, OCR or model calls."""
 from datetime import date
 
 import httpx
+import pytest
 import respx
 
 from informant.llm.accounts import (
@@ -125,6 +126,33 @@ def test_select_pages_picks_statements_not_notes_or_contents():
     assert chosen["income_statement"] == 4  # not the contents page (1) or the note (3)
     assert chosen["balance_sheet"] == 5
     assert chosen["activities"] == 6 and chosen["shareholders"] == 6 and chosen["employees"] == 6
+
+
+@pytest.mark.parametrize("wording", [
+    "auditor report", "auditors report", "auditor's report", "auditor’s report",
+    "auditors' report", "auditors’ report", "AUDITOR'S REPORT",
+])
+def test_auditor_page_found_however_the_heading_is_written(wording):
+    page = f"Independent {wording}\nTo the members of Bramble Trading Limited"
+    chosen = select_pages(["Company information", page])
+    assert [(p.number, p.topics) for p in chosen] == [(2, ["auditor"])]
+
+
+def test_auditor_opinion_naming_the_statements_isnt_taken_for_contents():
+    opinion = ("Independent auditor's report\n"
+               "We have audited the financial statements of Bramble Trading Limited, which comprise\n"
+               "the income statement, the balance sheet, the statement of cash flows and the notes.")
+    assert [p.topics for p in select_pages([opinion])] == [["auditor"]]
+
+
+@pytest.mark.parametrize("contents", [
+    "Contents\nIndependent auditor's report 4\nBalance sheet 7",
+    "Independent auditor's report 4\nIncome statement 6\nBalance sheet 7\nStatement of cash flows 8",
+])
+def test_contents_page_isnt_taken_for_the_auditor_page(contents):
+    report = "Independent auditor's report\nIn our opinion the accounts give a true and fair view."
+    chosen = select_pages([contents, "Directors", report])
+    assert [p.number for p in chosen if "auditor" in p.topics] == [3]
 
 
 def test_heading_inside_a_sentence_doesnt_count():
