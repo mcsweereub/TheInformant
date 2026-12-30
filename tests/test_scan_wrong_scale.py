@@ -4,8 +4,8 @@ pages are invented, shaped like the ones that went wrong. No real OCR."""
 from datetime import date
 
 from informant.sources.scan_backfill import combine, currency_of, merge_engines
-from informant.sources.scan_ocr import Word
-from informant.sources.scan_table import join_lost_points, parse_table, unit_and_source
+from informant.sources.scan_ocr import Word, choose
+from informant.sources.scan_table import find_columns, join_lost_points, parse_table, unit_and_source
 
 
 def _at(text: str, x: float, y: float, width: float = 0) -> Word:
@@ -116,3 +116,39 @@ def test_a_year_from_two_filings_has_one_source_whatever_the_order():
         assert year["source_url"] == "u2024" and year["pages"] == [4, 5]
         assert year["notes"] == ["operating_profit to 2024-12-31: from the accounts made up to "
                                  "2025-12-31 (page 29), not the linked ones"]
+
+
+def test_dollars_and_millions_printed_as_two_words():
+    assert _unit(_at("$", 500, 190, 8), _at("million", 512, 190, 60)) == ("millions", True)
+    assert _unit(_at("$", 500, 220, 8), _at("thousand", 512, 220, 60)) == ("thousands", True)
+
+
+def test_a_unit_one_engine_read_in_small_print_beats_a_smaller_one():
+    merged = merge_engines({"tess4": _reading(74000.0, "74,000", stated=False),
+                            "rapid": _reading(74e9, "74,000")})
+    assert merged["value"] == 74e9 and merged["checks"]
+
+
+def _tokens(*tokens: str) -> list[Word]:
+    return [_at(t, 100 * i, 100) for i, t in enumerate(tokens)]
+
+
+def test_dollar_headings_give_dollars():
+    assert currency_of(_tokens("USD'000", "USD'000")) == "USD"
+    assert currency_of(_tokens("USD’000", "USD’000", "£5")) == "USD"
+    assert currency_of(_tokens("£000", "£000", "USD'000", "USD'000")) == "GBP"
+
+
+def test_a_ruled_line_beside_a_year_heading_does_not_lose_the_column():
+    for first in ("2024]", "2024|", "20241"):
+        columns, _ = find_columns([[_at(first, 500, 100), _at("2023", 700, 100), _at("2022", 900, 100)]])
+        assert [year for _, year in columns] == ["2024", "2023", "2022"]
+    assert find_columns([[_at("20241", 500, 100), _at("20231", 700, 100)]]) is None
+
+
+def test_a_numbered_note_ranks_below_the_statement():
+    rows = "\n".join(f"row {n},000" for n in range(100, 130))
+    note = ("16. Investments in joint ventures\nthe group income statement\nSales 1,000\n"
+            f"{rows}\nProfit before taxation 1,000")
+    real = f"Group income statement\nRevenue 9,000\nProfit before taxation 1,000\n{rows[:200]}"
+    assert choose([note, real])["pl"][0] == 1

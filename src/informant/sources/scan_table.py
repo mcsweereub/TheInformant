@@ -80,11 +80,11 @@ UNIT_PATTERNS = [
     # A bare "m" only counts when it follows a "£" token (see detect_unit): on its own it is
     # usually OCR noise from a box edge (measured: Wates). "e" and "f" are a misread "£" only at the
     # start of a word: not the end of "AFM" or "item" (measured: AFM Wealth, shown in millions).
-    (re.compile(r"([£$€]|(?<![A-Za-z])[ef])\s*['’`]?\s*m(n|illion)?$|millions", re.I), "millions"),
+    (re.compile(r"([£$€]|(?<![A-Za-z])[ef])\s*['’`]?\s*m(n|illions?)?$|millions", re.I), "millions"),
     # "000" must not be part of a number: not the end of 500,000, nor the start of a company
     # number such as 00068835 printed under a balance sheet in whole pounds (measured: Reliance).
-    (re.compile(r"(£|\$|€|e|f)?\s*['’`]?\s*(?<![\d,.])000(?![,.]?\d)|thousands", re.I), "thousands"),
-    (re.compile(r"(£|\$|€)\s*bn", re.I), "billions"),
+    (re.compile(r"(£|\$|€|e|f)?\s*['’`]?\s*(?<![\d,.])000(?![,.]?\d)|thousands|[£$€]thousand$", re.I), "thousands"),
+    (re.compile(r"(£|\$|€)\s*(bn|billions?$)", re.I), "billions"),
 ]
 
 
@@ -101,18 +101,19 @@ def unit_and_source(words: list[Word], header_y: float, height: float) -> tuple[
     def unit_of(tok: str) -> str | None:
         tok = tok.strip(".,:;")
         for pattern, unit in UNIT_PATTERNS:
-            if pattern.search(tok) and len(tok) <= 8:
+            if pattern.search(tok) and len(tok) <= 10:
                 return unit
         return None
 
-    # OCR may split "£m" into "£" and "m": join a lone currency sign with the next word.
+    # OCR may split "£m" into "£" and "m", and "$ million" is printed as two words: join a lone
+    # currency sign with the next word.
     joined: list[Word] = []
     for line in lines_of(words):
         out: list[Word] = []
         for w in line:
             p = out[-1] if out else None
             if p and re.fullmatch(r"[£$€]", p.text) and w.x0 - p.x1 < (w.y1 - w.y0) \
-                    and re.fullmatch(r"m|mn|['’`]?000", w.text):
+                    and re.fullmatch(r"(?i:m|mn|millions?|bn|billions?|thousands?)|['’`]?000", w.text):
                 out[-1] = Word(p.text + w.text, p.x0, p.y0, w.x1, w.y1, p.conf)
             else:
                 out.append(w)
@@ -140,10 +141,24 @@ def unit_and_source(words: list[Word], header_y: float, height: float) -> tuple[
     return None, False
 
 
+def year_headings(line: list[Word]) -> list[tuple[Word, str]]:
+    """The year headings on a line. A ruled line beside a heading is read as part of it ("2024]",
+    "2024|", or "20241"); missing that column would take last year's for this year's (measured: BP).
+    A trailing "1" is only forgiven beside a year read cleanly."""
+    out, barred = [], []
+    for w in line:
+        text = w.text.strip(".,*|[]{}!")
+        if YEAR.match(text):
+            out.append((w, text))
+        elif len(text) == 5 and text[-1] in "1Il" and YEAR.match(text[:4]):
+            barred.append((w, text[:4]))
+    return sorted(out + barred, key=lambda pair: pair[0].x0) if out else []
+
+
 def find_columns(lines: list[list[Word]]) -> tuple[list[tuple[float, str]], float] | None:
     """The first line near the top with two or more year headings."""
     for line in lines[:40]:
-        years = [(w, w.text.strip(".,*")) for w in line if YEAR.match(w.text.strip(".,*"))]
+        years = year_headings(line)
         if len(years) < 2:
             # Dates as headings, but not a sentence that happens to hold two dates.
             dates = [(w, m.group(1)) for w in line if (m := DATE.match(w.text.strip(".,*")))]

@@ -67,6 +67,13 @@ class Filing:
 def currency_of(words: list[Word]) -> str:
     """The rules don't convert currencies, so at least don't call euros or dollars pounds."""
     tokens = [w.text for w in words]
+    # Headings such as "USD'000" over the columns: at least two, and more than the pound ones.
+    headed = {code: sum(bool(re.fullmatch(rf"\(?({signs})[’'`]?(000s?|m|million)?\)?[.:]?", t)) for t in tokens)
+              for code, signs in (("GBP", "GBP|£"), ("USD", r"USD|US\$|\$"), ("EUR", "EUR|€"))}
+    foreign = max(("USD", "EUR"), key=headed.get)
+    coded = sum(bool(re.match(r"\(?(USD|EUR)[’'`]?(000|m)", t)) for t in tokens)
+    if headed[foreign] >= 2 and headed[foreign] > headed["GBP"] and coded:
+        return foreign
     if any("£" in t for t in tokens):
         return "GBP"
     for code, pattern in (("EUR", r"€[’'`]?(000|m)?"), ("USD", r"(US)?\$[’'`]?(000|m)?")):
@@ -224,9 +231,18 @@ def _point_found(reading: dict, others) -> bool:
         for o in others)
 
 
+def _scale_missed(reading: dict, others) -> bool:
+    """Did another engine read a larger unit ("$ million") in the column headings, over the same
+    digits? A small-print heading is often seen by one engine only."""
+    return not reading.get("unit_stated") and reading["value"] is not None and any(
+        o.get("unit_stated") and o["value"] is not None and digits(o) == digits(reading)
+        and abs(o["value"]) > 100 * abs(reading["value"]) for o in others)
+
+
 def merge_engines(by_engine: dict[str, dict]) -> dict:
     """One filing's readings from several engines, {engine: reading}, for one figure."""
     by_engine = {e: r for e, r in by_engine.items() if not _point_found(r, by_engine.values())}
+    by_engine = {e: r for e, r in by_engine.items() if not _scale_missed(r, by_engine.values())}
     merged = _merge_engines(by_engine)
     alike = [r for r in by_engine.values() if same(r["value"], merged["value"])]
     if unit_doubted(alike):
