@@ -86,6 +86,15 @@ def cache_ocr(data: Path) -> None:
     ocr.rapid_words = back.rapid_words = rapid
 
 
+def limit_rapid(threads: int) -> None:
+    """RapidOCR takes every core, so several processes at once slow each other to a crawl."""
+    import rapidocr
+
+    real = rapidocr.RapidOCR
+    rapidocr.RapidOCR = lambda params: real(
+        params={**params, "EngineConfig.onnxruntime.intra_op_num_threads": threads})
+
+
 class Texts:
     """Keeps what the page finder saw of each filing in DATA_DIR/texts/<number>/<made_up>.json, so
     another way of choosing pages can be tried in seconds (choices.py)."""
@@ -131,6 +140,8 @@ def main() -> None:
     part, workers = option("--part"), option("--workers")
     sample, data, target, only = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]), set(sys.argv[4:])
     cache_ocr(data)
+    if workers:
+        limit_rapid(int(workers))
     seen = Texts(data / ("texts" if hasattr(back.Filing, "group") else "texts-before"))
     chosen = [c for c in companies(sample) if not only or c["number"] in only]
     if part:
