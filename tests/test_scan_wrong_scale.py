@@ -167,3 +167,23 @@ def test_a_heading_one_engine_read_counts_for_the_same_page_and_unit():
     shared = share_headings({"tess4": engine(True), "tess6": engine(False), "rapid": engine(False, unit="units")})
     assert shared["tess6"]["readings"]["cash/cur"]["unit_stated"]
     assert not shared["rapid"]["readings"]["cash/cur"]["unit_stated"]
+
+
+def test_the_same_unit_over_each_column_is_stated_even_with_no_year_headings():
+    words = [_at("Note", 100, 400), _at("£000", 500, 400), _at("£000", 700, 400)]
+    assert unit_and_source(words, -1.0, 1000) == ("thousands", True)
+    words = [_at("over", 100, 400), _at("£000", 500, 400), _at("£000", 700, 400)]
+    assert unit_and_source(words, -1.0, 1000) == ("thousands", False)
+
+
+def test_millions_in_brackets_and_euros_in_brackets():
+    assert _unit(_at("millions)", 500, 190))[0] == "millions"
+    assert currency_of(_tokens("(€", "in", "millions)")) == "EUR"
+
+
+def test_the_newest_year_printed_a_line_higher_is_still_a_column():
+    lines = [[_at("2024", 500, 180)], [_at("2023", 700, 200), _at("2022", 900, 200)]]
+    columns, _ = find_columns(lines)
+    assert [year for _, year in columns] == ["2024", "2023", "2022"]
+    far = [[_at("2024", 500, 40)], [_at("2023", 700, 200), _at("2022", 900, 200)]]
+    assert [year for _, year in find_columns(far)[0]] == ["2023", "2022"]

@@ -76,7 +76,7 @@ def currency_of(words: list[Word]) -> str:
         return foreign
     if any("£" in t for t in tokens):
         return "GBP"
-    for code, pattern in (("EUR", r"€[’'`]?(000|m)?"), ("USD", r"(US)?\$[’'`]?(000|m)?")):
+    for code, pattern in (("EUR", r"\(?€[’'`]?(000|m)?"), ("USD", r"\(?(US)?\$[’'`]?(000|m)?")):
         if any(re.fullmatch(pattern, t) for t in tokens):
             return code
     return "GBP"

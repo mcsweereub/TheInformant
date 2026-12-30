@@ -129,6 +129,13 @@ def unit_and_source(words: list[Word], header_y: float, height: float) -> tuple[
     sign = re.compile(r"[£$€][.:,'`’]?")
     if headed and sum(bool(sign.fullmatch(t)) for t in near) >= 2:
         return "units", True
+    # A line that is only the same unit twice or more heads the columns, even where the years above
+    # it couldn't be read (a ruled line through them).
+    for line in lines_of(words):
+        found = [unit_of(w.text) for w in line
+                 if not re.fullmatch(r"(?i)notes?|restated|[^A-Za-z0-9£$€]+", w.text)]
+        if len(found) >= 2 and found[0] and len(set(found)) == 1:
+            return found[0], True
     counts: dict[str, int] = {}
     for w in words:
         u = unit_of(w.text)
@@ -155,6 +162,20 @@ def year_headings(line: list[Word]) -> list[tuple[Word, str]]:
     return sorted(out + barred, key=lambda pair: pair[0].x0) if out else []
 
 
+def _newest_above(lines: list[list[Word]], headers: list[tuple[float, str]],
+                  header_y: float) -> list[tuple[float, str]]:
+    """The newest year's column when its heading sits a line higher than the others, under a longer
+    title ("Year ended 31 December / 2024" beside "2023"): [(x, year)], or nothing."""
+    (first, year), gap = headers[0], headers[1][0] - headers[0][0]
+    for line in lines:
+        for w, text in year_headings(line):
+            x = (w.x0 + w.x1) / 2
+            if 0 < header_y - w.yc <= 2 * (w.y1 - w.y0) and 0.5 * gap < first - x < 1.5 * gap \
+                    and int(text) == int(year) + 1:
+                return [(x, text)]
+    return []
+
+
 def find_columns(lines: list[list[Word]]) -> tuple[list[tuple[float, str]], float] | None:
     """The first line near the top with two or more year headings."""
     for line in lines[:40]:
@@ -166,7 +187,8 @@ def find_columns(lines: list[list[Word]]) -> tuple[list[tuple[float, str]], floa
             if len(dates) >= 2 and not words:
                 years = [(w, y if len(y) == 4 else "20" + y) for w, y in dates]
         if len(years) >= 2:
-            return [((w.x0 + w.x1) / 2, y) for w, y in years], line[0].yc
+            found = [((w.x0 + w.x1) / 2, y) for w, y in years]
+            return _newest_above(lines, found, line[0].yc) + found, line[0].yc
     return None
 
 
