@@ -295,6 +295,8 @@ def parse_table(words: list[Word], page_width: float, page_height: float) -> Tab
             dist[col] = d
             values[col] = (0.0, 0, w.text) if is_dash else (parsed[0], parsed[1], w.text)
         label = " ".join(label_words).strip(" .:;,-_")
+        if rows and not rows[-1].values and _continues(rows[-1].label, label):
+            label = f"{rows.pop().label} {label}"
         if label or values:
             rows.append(Row(label, values, line[0].yc))
     if not found:  # two real years share most rows; inner/outer sub-columns hardly any
@@ -306,6 +308,13 @@ def parse_table(words: list[Word], page_width: float, page_height: float) -> Tab
     restore_decimals(rows)
     unit, stated = unit_and_source(words, header_y, page_height)
     return Table(columns, unit, rows, header_y, unsure, stated)
+
+
+def _continues(above: str, label: str) -> bool:
+    """Is `label` the rest of a label wrapped from the line above? Only where one of the two
+    can't stand alone, so a section heading isn't glued to the first row under it."""
+    return bool(above and label) and (label.startswith("before ")
+                                      or bool(re.search(r"\b(and|to|from|of|being)$", above)))
 
 
 def restore_decimals(rows: list[Row]) -> None:
@@ -343,7 +352,7 @@ LABELS: dict[str, list[re.Pattern[str]]] = {
         # Small banks' own subtotal of interest and fees (Reliance).
         r"^(group )?(statutory )?operating income$"),
     "customer_deposits": _patterns(
-        r"^customer (accounts|deposits)$", r"^deposits( at amortised cost)? (from|by) customers$",
+        r"^customers?['’]? (accounts|deposits)$", r"^deposits( at amortised cost)? (from|by) customers$",
         r"^(amounts )?(due|owed) to customers$"),
     # Insurers. Two different measures, each with its own labels.
     "insurance_revenue": _patterns(r"^(group )?(total )?insurance revenue$"),
@@ -361,7 +370,9 @@ LABELS: dict[str, list[re.Pattern[str]]] = {
         rf"^(group )?(statutory )?{_PL}( on ordinary activities)? before (income )?tax",
         r"^(group )?(profit|loss).{0,25}before (income )?tax",
         # NatWest's statutory line. Last, so a plain "profit before tax" line wins.
-        rf"^(group )?(statutory )?operating {_PL} before (income )?tax(ation)?$"),
+        rf"^(group )?(statutory )?operating {_PL} before (income )?tax(ation)?$",
+        # "Operating profit, being profit before taxation" (Weatherbys).
+        rf"^(group )?operating {_PL} +being (the )?{_PL}( on ordinary activities)? before (income )?tax(ation)?$"),
     "profit_after_tax": _patterns(
         r"^(group )?(\(?loss\)?|profit).{0,20}for the (financial )?(year|period)",
         r"(profit|loss).{0,20}after (income )?tax",

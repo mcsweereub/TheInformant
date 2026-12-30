@@ -220,6 +220,11 @@ def restatement_note(heading_line: str, text: str) -> bool:
         re.search(r"as (previously )?(reported|stated)", text, re.I) and re.search(r"adjustment", text, re.I))
 
 
+# "Consolidated and company balance sheets  <name of company> annual report 2026": the running
+# header shares the line, so it is long, but nothing before the statement's name makes it prose.
+_QUALIFIERS = re.compile(r"((consolidated|group|company|parent|and|&)\s+)+", re.I)
+
+
 def heading(text: str, pattern: re.Pattern[str]) -> str | None:
     top = [line.strip(" .,:;'‘’\"*|") for line in text.splitlines() if line.strip()][:8]
     for line in top + [f"{a} {b}" for a, b in zip(top, top[1:], strict=False)]:  # wrapped headings
@@ -227,7 +232,8 @@ def heading(text: str, pattern: re.Pattern[str]) -> str | None:
         line = re.sub(r"\s*(for the (financial )?(year|period|\d+ weeks|52|53).*|as at .*|at \d.*)$", "",
                       line, flags=re.I)
         m = pattern.search(line)
-        if m and (len(line) < len(m.group(0)) + 45 or m.start() <= 20):
+        if m and (len(line) < len(m.group(0)) + 45 or m.start() <= 20
+                  or _QUALIFIERS.fullmatch(line[:m.start()])):
             return line
     return None
 
