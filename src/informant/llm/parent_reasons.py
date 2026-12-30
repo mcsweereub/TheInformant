@@ -136,11 +136,13 @@ def _own_direction(measure: str, end: date, periods: list[FinancialPeriod]) -> s
 
 def check_parent_reasons(found: ParentExtraction, pages: list[tuple[int, str]], filed_for: date,
                          url: str, names: list[str], periods: list[FinancialPeriod] = (),
-                         ) -> CheckedParent:
-    """`names` are the subsidiary's own names; `filed_for` the year the register gives."""
+                         *, known_parent: str | None = None) -> CheckedParent:
+    """`names` are the subsidiary's own names; `filed_for` the year the register gives.
+    `known_parent`: the parent's name when it is already known from a register, so it needn't
+    be found in the pages."""
     text = "\n".join(t for _, t in pages)
     stated = " ".join(found.parent_name.split())
-    parent = stated if stated and compact(stated) in compact(text) else None
+    parent = known_parent or (stated if stated and compact(stated) in compact(text) else None)
     number = found.parent_number.strip().upper()
     number = number if re.fullmatch(r"[A-Z0-9]{8}", number) and number.lower() in compact(text) else None
     code = found.currency.strip().upper()

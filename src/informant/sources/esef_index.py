@@ -116,7 +116,8 @@ class EsefIndex:
             if path:
                 result.documents.append(GroupDocument(
                     title=f"{query.name}: {kind} (ESEF, filed in {a.get('country')})",
-                    url=SITE + path, period_end=date.fromisoformat(a["period_end"])))
+                    url=SITE + path, period_end=date.fromisoformat(a["period_end"]),
+                    annual=bool(annual)))
         return result
 
     def _annual_figures(self, reports: list[dict], query: ParentQuery,

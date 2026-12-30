@@ -33,6 +33,7 @@ from .public_records import (
     research_jobs,
     research_lei,
     research_overseas_parent,
+    research_overseas_reasons,
     research_property,
     research_site_feeds,
 )
@@ -437,6 +438,12 @@ def research_company(
         research_overseas_parent(profile, cache=api_cache, progress=progress)
     else:
         emit(progress, "overseas_parent", "skipped", "Overseas parent accounts skipped")
+    if depth == "full" and "overseas" not in skipped:
+        research_overseas_reasons(profile, use_llm=llm,
+                                  accounts_cache=AccountsCache() if caching else None,
+                                  llm_cache=LlmCache() if caching else None, progress=progress)
+    else:
+        emit(progress, "overseas_reasons", "skipped", "Overseas parent reasons skipped")
 
     match_customers_on_register(profile, progress=progress)
 

@@ -143,6 +143,14 @@ def _chunks(text: str) -> list[str]:
     return chunks + (["\n".join(held)] if held else [])
 
 
+_PAGE_MARK = re.compile(rb"""<div\b[^>]*\bclass=["'](?:[^"']*\s)?pf(?:\s[^"']*)?["']""")
+
+
+def has_page_marks(document: bytes) -> bool:
+    """Whether page_texts finds the report's own pages, rather than cutting it itself."""
+    return bool(_PAGE_MARK.search(document))
+
+
 def page_texts(document: bytes) -> list[str]:
     """The text of each page. A report with no page marks is cut into page-sized pieces."""
     parser = _PageText()
