@@ -4,7 +4,13 @@ profile section and returns LLM material (or None); a failing source leaves a no
 
 from __future__ import annotations
 
+import os
+
+from .cache import LlmCache
 from .group import group_companies, overseas_group_companies
+from .llm.extract import make_complete
+from .llm.insights import person_checker
+from .llm.models import CLAUDE_BACKENDS
 from .progress import ProgressFn, emit
 from .schema import CompanyProfile
 from .sources import land_registry
@@ -27,6 +33,7 @@ from .sources.land_registry import (
 )
 from .sources.news import search_names
 from .sources.overseas_parent import fetch_overseas_parent
+from .sources.overseas_reasons import newest_report, read_overseas_reasons
 from .sources.website.feeds import feeds_material, shopify_catalogue, wordpress_posts
 from .sources.website.fetch import Crawler
 from .sources.website.parse import CrawlResult, Page
@@ -63,6 +70,42 @@ def research_overseas_parent(profile: CompanyProfile, *, cache=None,
                "not_found": f"Parent accounts not found: {name}",
                "unchecked": f"Parent accounts couldn't be fully checked: {name}"}[section.status]
     emit(progress, "overseas_parent", "done", message, result=section.status)
+
+
+def research_overseas_reasons(profile: CompanyProfile, *, use_llm: bool = True, accounts_cache=None,
+                              llm_cache: LlmCache | None = None,
+                              progress: ProgressFn | None = None) -> None:
+    """Why the overseas parent says its results changed, from its newest annual report, in
+    `overseas_parent.reasons` only. INFORMANT_REASONS=off turns it off."""
+    section = profile.overseas_parent
+    stage = "overseas_reasons"
+    if section.status != "found" or newest_report(section) is None:
+        emit(progress, stage, "skipped", "No parent annual report to read")
+        return
+    if os.environ.get("INFORMANT_REASONS", "on").strip().lower() in ("0", "off", "false", "no"):
+        emit(progress, stage, "skipped", "Reading reasons disabled")
+        return
+    if not use_llm:
+        emit(progress, stage, "skipped", "Reading reasons needs an LLM")
+        return
+    complete, backend = make_complete(cache=llm_cache)
+    if backend not in CLAUDE_BACKENDS:
+        section.notes.append("the parent's reasons weren't read: that needs Claude "
+                             "(Claude Code or the API)")
+        emit(progress, stage, "skipped", "Reading reasons needs Claude")
+        return
+    emit(progress, stage, "started", "Reading the parent's explanation of its results")
+
+    def step(message: str) -> None:
+        emit(progress, stage, "progress", message)
+
+    read_overseas_reasons(
+        section, profile.identity.name, complete, cache=accounts_cache,
+        periods=profile.financials.periods,
+        previous_names=[n.name for n in profile.identity.previous_names], progress=step,
+        names_person=person_checker(profile))
+    emit(progress, stage, "done", f"{len(section.reasons)} group reason(s) from the parent's report",
+         reasons=len(section.reasons))
 
 
 def research_contracts(profile: CompanyProfile, *, cache=None,

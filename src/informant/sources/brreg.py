@@ -104,10 +104,12 @@ class Brreg:
         result.sources.append(Source(name="brreg", url=ENTITY_PAGE.format(number=number)))
         try:
             years = self._get(YEARS_URL.format(number=number)) or []
+            ends = {y.period_end.year: y.period_end for y in result.years}
             for year in sorted(years, reverse=True)[:KEPT_YEARS]:
                 result.documents.append(GroupDocument(
                     title=f"{name}: annual accounts {year} as filed (PDF, in Norwegian or English)",
-                    url=PDF_URL.format(number=number, year=year)))
+                    url=PDF_URL.format(number=number, year=year),
+                    period_end=ends.get(int(year))))
         except (httpx.HTTPError, ValueError, TypeError):
             result.notes.append("the list of accounts PDFs couldn't be read")
         return result

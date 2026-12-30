@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
 from .sectors import NOT_APPLICABLE, Sector, sector_of
 
-SCHEMA_VERSION = "0.26.0"
+SCHEMA_VERSION = "0.27.0"
 
 SourceName = Literal[
     "companies_house",
@@ -785,6 +785,7 @@ class GroupDocument(BaseModel):
     title: str
     url: str
     period_end: date | None = None
+    annual: bool = True  # False: may be an interim report
 
 
 class OverseasParentAccounts(Sourced):
@@ -797,6 +798,12 @@ class OverseasParentAccounts(Sourced):
     matched_name: str | None = None  # as the source that had the accounts names it
     years: list[GroupYear] = Field(default_factory=list)  # newest first
     documents: list[GroupDocument] = Field(default_factory=list)  # annual reports, to read
+    # Why results changed, as the parent says in its newest annual report. A year in
+    # reasons_read with no reason is one the report gives none for.
+    reasons: list[ParentDriver] = Field(default_factory=list)
+    reasons_read: list[AccountsRead] = Field(default_factory=list)
+    # The report marks no pages: a citation's page is a section number cut by this program.
+    pages_are_sections: bool = False
     register_url: str | None = None
     ambiguous: list[str] = Field(default_factory=list)  # look-alikes, none of them chosen
     notes: list[str] = Field(default_factory=list)

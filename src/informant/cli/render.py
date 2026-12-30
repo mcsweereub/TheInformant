@@ -60,6 +60,28 @@ def _print_reasons(profile: CompanyProfile) -> None:
                 say(f'      p.{c.page}: "{c.quote}"')
 
 
+def _print_parent_reason_lines(reasons, say, page: str = "p.") -> None:
+    """One year of a parent's reasons, each labelled with who it is about."""
+    for d in reasons:
+        if d.scope == "subsidiary":
+            who = "About this company"
+        elif d.scope == "segment":
+            who = f"About the group's {d.part} part, which includes this company"
+        elif d.part:
+            who = f"Group accounts, about {d.part} (not shown to include this company)"
+        else:
+            who = "About the whole group"
+        figures = f" {d.from_value or '?'} -> {d.to_value or '?'}" if d.from_value or d.to_value else ""
+        direction = "" if d.direction == "context" else f" {d.direction}"
+        say(f'    {who}: "{d.measure}"{direction}{figures}: {d.explanation} [{d.cause}]')
+        if d.own_direction and d.direction in ("up", "down") and d.own_direction != d.direction:
+            say(f"      Note: this company's own figure went {d.own_direction} that year.")
+        for c in d.citations:
+            say(f'      {page}{c.page}: "{c.quote}"')
+        if d.membership:
+            say(f'      {page}{d.membership.page}, placing this company there: "{d.membership.quote}"')
+
+
 def _print_parent_reasons(profile: CompanyProfile) -> None:
     """The parent's reasons, set apart from the company's own and each labelled with who it
     is about. As above, document text is never treated as terminal markup."""
@@ -85,24 +107,7 @@ def _print_parent_reasons(profile: CompanyProfile) -> None:
             say(f"  group year to {year}: no reason given" + (" that passed the checks" if lost else ""))
             continue
         say(f"  group year to {year}")
-        for d in reasons:
-            if d.scope == "subsidiary":
-                who = "About this company"
-            elif d.scope == "segment":
-                who = f"About the group's {d.part} part, which includes this company"
-            elif d.part:
-                who = f"Group accounts, about {d.part} (not shown to include this company)"
-            else:
-                who = "About the whole group"
-            figures = f" {d.from_value or '?'} -> {d.to_value or '?'}" if d.from_value or d.to_value else ""
-            direction = "" if d.direction == "context" else f" {d.direction}"
-            say(f'    {who}: "{d.measure}"{direction}{figures}: {d.explanation} [{d.cause}]')
-            if d.own_direction and d.direction in ("up", "down") and d.own_direction != d.direction:
-                say(f"      Note: this company's own figure went {d.own_direction} that year.")
-            for c in d.citations:
-                say(f'      p.{c.page}: "{c.quote}"')
-            if d.membership:
-                say(f'      p.{d.membership.page}, placing this company there: "{d.membership.quote}"')
+        _print_parent_reason_lines(reasons, say)
 
 
 def _print_parent_accounts(profile: CompanyProfile) -> None:
@@ -285,8 +290,23 @@ def _print_overseas_parent(profile: CompanyProfile) -> None:
     for d in section.documents[:4]:
         out.print(f"  {d.title}{f', year to {d.period_end}' if d.period_end else ''}: {d.url}",
                   highlight=False, markup=False, soft_wrap=True)
+    _print_overseas_reasons(section, say)
     for note in section.notes:
         say(f"  {note}")
+
+
+def _print_overseas_reasons(section, say) -> None:
+    if not section.reasons_read:
+        return
+    read = section.reasons_read[0]
+    say(f"  Why the parent says its results changed, from its annual report to {read.period_end}. "
+        "About the parent's group, not this company unless it says so:")
+    if not section.reasons:
+        say("    no reason given" + (" that passed the checks" if read.dropped else ""))
+    for year in sorted({d.period_end for d in section.reasons}, reverse=True):
+        say(f"  group year to {year}")
+        _print_parent_reason_lines([d for d in section.reasons if d.period_end == year], say,
+                                   "part " if section.pages_are_sections else "p.")
 
 
 def _print_public_records(profile: CompanyProfile) -> None:

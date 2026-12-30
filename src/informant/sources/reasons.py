@@ -37,9 +37,10 @@ MAX_DROP_NOTES = 4
 
 def _read(filing: Filing, key: str, label: str, company_name: str, prompt: str, schema,
           complete: CompleteFn, cache, say: Callable[[str], None], header: str = "",
-          older_key: str = "") -> tuple[dict | None, list[str]]:
+          older_key: str = "", pages_of=None) -> tuple[dict | None, list[str]]:
     """The cached or fresh reading of one filing: {"pages", "records", ...}, or None.
-    `older_key`: an earlier reading whose page text still serves (only the prompt has changed)."""
+    `older_key`: an earlier reading whose page text still serves (only the prompt has changed).
+    `pages_of`: chooses the pages in place of narrative_document, same result shape."""
     held = cache.get(key) if cache is not None else None
     if held and held.get("records") is not None:
         return held, []
@@ -47,8 +48,8 @@ def _read(filing: Filing, key: str, label: str, company_name: str, prompt: str, 
         held = {k: older[k] for k in ("pages", "notes", "method", "note_pages")}
         held["notes"] = [n for n in held["notes"] if not n.startswith("too long to send whole")]
     if not held or not held.get("pages"):
-        pages, notes, method = narrative_document(filing.load(), cache=cache, cache_key=filing.key,
-                                                  progress=say)
+        pages, notes, method = pages_of() if pages_of else narrative_document(
+            filing.load(), cache=cache, cache_key=filing.key, progress=say)
         if not any(p.text.strip() for p in pages):
             return None, [f"{label}: " + (notes[-1] if notes else "no text could be read")]
         held = {"pages": [[p.number, p.text] for p in pages], "notes": notes, "method": method,
