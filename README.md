@@ -682,6 +682,13 @@ path, index = save_profile(result.profile, out_dir=Path("D:/data"))
 Failures raise `informant.errors.InformantError` subclasses, which carry the
 same `code` and `exit_code` as above.
 
+**One OpenBLAS thread.** `import informant` sets `OPENBLAS_NUM_THREADS=1` for your whole
+process (and programs it starts) unless it is already set. Without it, loading numpy (the OCR
+libraries do) reserves about 32 MB of private memory per processor, about 600 MB on a 20-thread
+machine; the OCR does no matrix maths that would use the threads. If your own program needs
+multithreaded numpy, set the variable yourself. It has no effect if numpy was imported before
+informant. Measure with `scripts/blas_memory.py`.
+
 ## Tests and checks
 
 ```sh
