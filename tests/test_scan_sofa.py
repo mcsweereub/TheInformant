@@ -364,10 +364,38 @@ def test_a_revaluation_of_fixed_assets_below_is_not_an_investment_gain():
     assert net_values(words) == WITHOUT_GAINS
 
 
-@pytest.mark.parametrize("line", ["Net income/(expenditure) before transfers",
-                                  "Net income/(expenditure) before tax"])
-def test_lines_before_transfers_or_tax_are_read_as_before(line):
-    assert net_values(before_line(line)) == WITHOUT_GAINS
+def test_a_line_before_tax_is_shown_whatever_is_below_it():
+    assert net_values(before_line("Net income/(expenditure) before tax")) == WITHOUT_GAINS
+
+
+TRANSFERS = "Net incoming resources before transfers"
+
+
+@pytest.mark.parametrize("line", [TRANSFERS, "Net (outgoing)/incoming resources before transfers",
+                                  "Net income/(expenditure) before transfers",
+                                  "Net income/(expenditure) before tax and transfers"])
+def test_a_line_before_transfers_with_investment_gains_below_is_not_net_income(line):
+    assert net_values(before_line(line, label="Gains/(losses) on investment assets")) == {}
+
+
+@pytest.mark.parametrize("gains", [None, ("-", "-", "-", "-")])
+def test_a_line_before_transfers_is_shown_when_there_are_no_gains(gains):
+    assert net_values(before_line(TRANSFERS, gains)) == WITHOUT_GAINS
+
+
+def test_a_line_before_transfers_is_shown_when_the_gains_are_counted_above_it():
+    assert net_values(statement(net=TRANSFERS)) == {"cur": -80_000, "prior": 120_000}
+
+
+def test_the_pre_2015_layout():
+    """Net before transfers, the transfers, then other recognised gains and the movement in funds."""
+    words = before_line(TRANSFERS, gains=None)
+    words += row("Transfers between funds", 860, "5,000", "(5,000)", "-", "-")
+    words += row("Gains on revaluation of fixed assets", 890, "7,000", "-", "7,000", "3,000")
+    assert net_values(words) == WITHOUT_GAINS
+    words += row("Gains/(losses) on investment assets", 920, "20,000", "-", "20,000", "10,000")
+    words += row("Net movement in funds", 950, "", "", "(73,000)", "123,000")
+    assert net_values(words) == {}
 
 
 def test_a_net_income_line_after_the_gains_is_used_instead():

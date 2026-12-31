@@ -32,20 +32,40 @@ Otherwise that year shows no net figure. "Net movement in funds before transfers
 Where there is no plain net income line, a "net income/(expenditure) before ..." or "net incoming
 resources before ..." line is read. Table 2 puts investment gains **above** net income, so a year
 of such a line is not shown if a non-zero investment gain or loss is printed below it ("before
-gains on investments", or "before other recognised gains" with investment gains under it).
+gains on investments", "before transfers", or "before other recognised gains" with investment
+gains under it).
 Revaluations of fixed assets and pension gains below the line don't count.
 
 - A later line that includes the gains is used instead if it is one read anyway: a net income line
   with no "before" (always preferred), or "Net movement in funds before other recognised gains"
   passing the checks above (then used for both years). Plain "Net movement in funds" is not, as it
   also holds other recognised gains, so such a statement shows no net figure.
-- "Before transfers" and "before tax" lines are shown whatever is below them. Where investment
-  gains are printed after "before transfers" (older layouts can do this), the figure leaves them out.
+- "Before tax" lines are shown whatever is below them.
+- "Before transfers" lines were shown the same way until scan version 15 (31 December 2026).
 
 Sources: the SORP's section 4 as published by Chartered Accountants Ireland, which is the 2015
 text ([Table 2](https://charteredaccountants.ie/chariotindex/text/cc_sorp_frs102/57.html),
 [transfers](https://charteredaccountants.ie/chariotindex/text/cc_sorp_frs102/75.html)). The
 2019 and 2026 editions could not be fetched (30 December 2026), so they are **not checked**.
+
+#### Before 2015 (SORP 2005)
+
+SORP 2005 put investment gains **below** the net incoming resources total, among "other recognised
+gains and losses", so "net incoming resources before transfers" leaves them out. The evidence, all
+seen on 31 December 2026:
+
+- The SORP body's [help sheet 2](https://www.charitysorp.org/documents/23956307/39136388/charity-sorp-help-sheet-2.pdf/dad618ec-9361-cdda-505f-3791a6574fd6?t=1641930025224)
+  says so (**via search index**: the site refused a direct fetch).
+- ACCA's [comparison of the two SORPs](https://www.accaglobal.com/an/en/technical-activities/technical-resources-search/2014/july/all-change-please.html)
+  refers in its SORP 2005 column to investment gains lower down the statement (partly read through a
+  summary).
+- One charity's [2005/06 accounts](https://www.fote.org.uk/wp-content/uploads/2017/03/Report-and-Financial-Statements-05-061.pdf)
+  run: net incoming resources before transfers, transfers, then investment gains (via search index).
+
+**Not checked:** the text of SORP 2005 itself ([the PDF](https://www.oscr.org.uk/media/1388/sorp-2005.pdf)
+could not be read by the job's tools), and no scanned filing from before 2015 (Companies House was
+sending every document download to a gov.uk page). The rule only acts when a non-zero investment
+gain or loss is printed below the line, so the figure it hides does leave that amount out.
 
 A company is treated as a charity when its figures came from a SoFA, not by SIC code. Turnover and
 profit figures read from its PDFs (by the OCR table rules or the LLM) are then not kept. Figures
@@ -118,7 +138,8 @@ new comparatives and counts 597,617 of revaluation and investment gains above it
 59). So the restatement does not confirm (431,781); the 2021 statement's arithmetic and layout do.
 
 All ten filings were read again with scan version 10, and again with version 12 (the "before"
-line guard): the same 22 figures, none unverified.
+line guard): the same 22 figures, none unverified. They have **not** been read again with version 15
+(the guard on "before transfers" lines).
 
 To repeat it (no key needed; `bench-data/` is gitignored; reading takes about 20 minutes):
 
@@ -133,6 +154,8 @@ reading) and `debug.py` (the words and rows on one page).
 - Small charities filing tagged (iXBRL) accounts get no charity fields.
 - Investment gains below a "before" line are recognised by their label. A label lost in the scan,
   or one worded some other way, is missed and the figure is shown without them.
+- A line with no "before", such as plain "Net incoming resources", is shown even if investment
+  gains are printed below it, as some pre-2015 statements may do after their transfers line.
 - A statement whose only net line is "Net movement in funds before transfers", or any other
   wording not listed above, gives no net figure.
 - An unlabelled total is not shown if a line above it was misread, or if the section has
