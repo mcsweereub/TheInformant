@@ -590,6 +590,10 @@ def pick(table: Table, figure: str) -> list[Row]:
                         and not re.search("total", label, re.I) \
                         and any(r.y < row.y and _BAD_DEBTS.search(r.label) for r in table.rows):
                     continue  # after bad debts have come off: not the top line
+                if figure == "turnover" and re.match(r"sales of\b", label, re.I) \
+                        and any(r.values and re.match(r"total\s*(turnover|revenue)", clean_label(r.label), re.I)
+                                for r in table.rows):
+                    continue  # one kind of sale, under a "Revenue" heading with its own total
                 hits.append((rank, row.y, row))
     hits.sort(key=lambda h: (h[0], h[1]))
     out: list[Row] = []

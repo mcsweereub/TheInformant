@@ -5,7 +5,7 @@ from datetime import date
 
 from informant.sources.scan_backfill import combine, currency_of, merge_engines, share_headings
 from informant.sources.scan_ocr import Word, choose
-from informant.sources.scan_table import find_columns, join_lost_points, parse_table, unit_and_source
+from informant.sources.scan_table import find_columns, join_lost_points, parse_table, pick, unit_and_source
 
 
 def _at(text: str, x: float, y: float, width: float = 0) -> Word:
@@ -187,3 +187,8 @@ def test_the_newest_year_printed_a_line_higher_is_still_a_column():
     assert [year for _, year in columns] == ["2024", "2023", "2022"]
     far = [[_at("2024", 500, 40)], [_at("2023", 700, 200), _at("2022", 900, 200)]]
     assert [year for _, year in find_columns(far)[0]] == ["2023", "2022"]
+
+
+def test_one_kind_of_sale_is_not_turnover_where_there_is_a_total():
+    table = _page("£m", [("Sales of units", "397", "544"), ("Total revenue", "1,626", "1,766")])
+    assert pick(table, "turnover")[0].label == "Total revenue"
