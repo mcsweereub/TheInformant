@@ -59,7 +59,7 @@ def main() -> None:
                 state["skipped"].append({"number": c["number"], "reason": reason})
             target.write_text(json.dumps(state, indent=1), encoding="utf-8")
             print(len(state["accepted"]), c["number"], c["category"], reason, flush=True)
-            time.sleep(1.0)
+            time.sleep(5.0)  # faster than this, documents stopped being served after about 40 companies
 
 
 if __name__ == "__main__":
