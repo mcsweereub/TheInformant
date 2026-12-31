@@ -28,7 +28,9 @@ from ...schema import PERIOD_FIGURES, FinancialPeriod, Financials, ParentAccount
 from ..donations import political_statement
 from ..esef import MAX_ZIP_BYTES, ZIP, EsefError, page_texts, report_xhtml
 from ..group_note import VERSION as NOTE_VERSION
-from ..group_note import group_note
+from ..group_note import group_note, readable_text
+from ..parent_statement import VERSION as STATEMENT_VERSION
+from ..parent_statement import find_statements
 from .client import CompaniesHouseClient, CompaniesHouseError
 from .mapping import filing_document_url, source
 
@@ -247,12 +249,15 @@ def _read_document(client: CompaniesHouseClient, meta_url: str, latest: bool) ->
     formats = client.document_formats(meta_url)
     held: dict[str, Any] = {"format": "pdf", "periods": [], "political": None}
     note = None
+    statements = None  # None: the text wasn't read (a scan)
     if IXBRL in formats:
         document = client.document_content(meta_url, IXBRL)
         held.update(format="xhtml", periods=parse_ixbrl(document),
                     political=political_statement(document_text(document)))
         if latest:
             note = group_note(document)
+            html_text = document.decode("utf-8", errors="replace") if isinstance(document, bytes) else document
+            statements = [s.as_dict() for s in find_statements(readable_text(html_text))]
     elif ZIP in formats:
         try:
             document = report_xhtml(client.document_content(meta_url, ZIP, max_bytes=MAX_ZIP_BYTES))
@@ -262,10 +267,13 @@ def _read_document(client: CompaniesHouseClient, meta_url: str, latest: bool) ->
         else:
             # A whole annual report: its words are split across tags, so it has its own text
             # reader. Its group parents are read with the other pages (accounts_pdf.py).
-            held.update(format="zip", periods=parse_ixbrl(document),
-                        political=political_statement("\n".join(page_texts(document))))
+            text = "\n".join(page_texts(document))
+            held.update(format="zip", periods=parse_ixbrl(document), political=political_statement(text))
+            if latest:
+                statements = [s.as_dict() for s in find_statements(text)]
     if latest:
-        held.update(group_note=note, group_note_version=NOTE_VERSION)
+        held.update(group_note=note, group_note_version=NOTE_VERSION,
+                    parent_statements=statements, statement_version=STATEMENT_VERSION)
     return held
 
 
@@ -291,7 +299,8 @@ def fetch_financials(client: CompaniesHouseClient, number: str, cache=None,
         if cached is not None and "political" not in cached:
             cached = None  # cached before statements were read: read the document once more
         if cached is not None and item is latest and (
-                "group_note" not in cached or cached.get("group_note_version") != NOTE_VERSION):
+                "group_note" not in cached or cached.get("group_note_version") != NOTE_VERSION
+                or cached.get("statement_version") != STATEMENT_VERSION):
             cached = None  # likewise for the group accounts note, or an older way of finding it
         if cached is not None and not cached.get("periods") and "format" not in cached:
             cached = None  # cached before ZIP filings were read: it may be one
@@ -312,6 +321,8 @@ def fetch_financials(client: CompaniesHouseClient, number: str, cache=None,
             result._political_statement = (statement, url)
         if item is latest and note:
             result._group_note = (note, url)
+        if item is latest and cached.get("parent_statements") is not None:
+            result._parent_statements = (cached["parent_statements"], url)
         if result.latest_filing_format is None:
             result.latest_filing_format = "esef" if esef else "ixbrl" if periods else "pdf"
         if esef or not periods:

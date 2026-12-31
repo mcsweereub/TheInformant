@@ -191,6 +191,9 @@ def compare(old: CompanyProfile, new: CompanyProfile) -> Comparison:
         d.value("lei", "LEI status", lambda p: p.lei.registration_status)
         d.value("lei", "LEI parent", lambda p: (p.lei.ultimate_parent or p.lei.direct_parent or None)
                 and (p.lei.ultimate_parent or p.lei.direct_parent).name)
+    if d.checked("ultimate_parent", lambda p: p.ultimate_parent.status):
+        d.value("ultimate_parent", "ultimate parent",
+                lambda p: p.ultimate_parent.name or "not identified")
     if d.checked("public_contracts", lambda p: p.public_contracts.searched_for):
         # An award listed by both sources carries two ids, and either may be the one seen last
         # time: it is new only if neither was.

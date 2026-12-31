@@ -32,7 +32,7 @@ MAX_CHARS = 8_000
 _BLOCKS = ("p", "div", "tr", "li", "br", "table", "td", "th", "h1", "h2", "h3", "h4", "h5", "h6")
 
 
-def _readable_text(document: str) -> str:
+def readable_text(document: str) -> str:
     """The visible text, a line per block. Inline tags add nothing, so a name split
     across spans (common in iXBRL) stays whole."""
     soup = BeautifulSoup(document, "html.parser")
@@ -50,7 +50,7 @@ def group_note(document: str | bytes) -> str | None:
     """The passages about group accounts, in document order, or None if there are none."""
     if isinstance(document, bytes):
         document = document.decode("utf-8", errors="replace")
-    text = _readable_text(document)
+    text = readable_text(document)
     # Match across line breaks: converted documents break lines mid-sentence.
     spans: list[list[int]] = []
     for m in PATTERN.finditer(text.replace("\n", " ")):

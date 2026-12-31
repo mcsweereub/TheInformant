@@ -129,6 +129,23 @@ All of this is exact registry data: no LLM, no scraping, about 4 seconds per com
 
 `--registry basic` keeps just the core (and the flags that need only the core).
 
+## The ultimate parent
+
+`ultimate_parent` names the company at the top of the group, its country, and where that was read
+(`found_in`), with the wording or register entry as `evidence`. In order:
+
+1. **The latest accounts**: the sentence naming the ultimate parent or controlling party. It is
+   read by rules, not a model, from tagged (iXBRL and ZIP) accounts, and from scanned or PDF
+   accounts when those are read (a full lookup with an LLM). A name is only taken if it ends in a
+   legal form or the sentence says where it is incorporated; two different names give neither.
+2. **The PSC register**, followed up to the top. A foreign company there is taken (it may have a
+   parent of its own, which the note says). A UK company with nothing above it is only taken if it
+   is a plc or is controlled by people: otherwise it may just be a subsidiary.
+3. **GLEIF's** ultimate parent, for the company or the UK company the chain stops at.
+
+Otherwise it says "parent not identified". Names are never matched by likeness. What has been
+tried: [docs/overseas-parents.md](docs/overseas-parents.md).
+
 ## An overseas parent's group accounts
 
 When a parent is incorporated abroad (named by the accounts note, the LEI record or the PSC

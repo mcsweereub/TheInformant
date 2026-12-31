@@ -34,6 +34,7 @@ from .sources.land_registry import (
 from .sources.news import search_names
 from .sources.overseas_parent import fetch_overseas_parent
 from .sources.overseas_reasons import newest_report, read_overseas_reasons
+from .sources.ultimate_parent import find_ultimate_parent
 from .sources.website.feeds import feeds_material, shopify_catalogue, wordpress_posts
 from .sources.website.fetch import Crawler
 from .sources.website.parse import CrawlResult, Page
@@ -54,6 +55,15 @@ def research_lei(profile: CompanyProfile, *, cache=None, progress: ProgressFn | 
         emit(progress, "lei", "done", lei.lei, lei=lei.lei, subsidiaries=lei.subsidiaries_total)
     else:
         emit(progress, "lei", "skipped", lei.notes[-1] if lei.notes else "No LEI")
+
+
+def research_ultimate_parent(profile: CompanyProfile, *, cache=None, ask_gleif: bool = True,
+                             progress: ProgressFn | None = None) -> None:
+    """Fill profile.ultimate_parent: from the accounts, else the PSC chain, else GLEIF."""
+    emit(progress, "ultimate_parent", "started", "Working out the ultimate parent")
+    found = profile.ultimate_parent = find_ultimate_parent(profile, cache=cache, ask_gleif=ask_gleif)
+    emit(progress, "ultimate_parent", "done", found.name or "Parent not identified",
+         result=found.status)
 
 
 def research_overseas_parent(profile: CompanyProfile, *, cache=None,

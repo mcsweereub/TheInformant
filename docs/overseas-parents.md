@@ -6,7 +6,8 @@ incorporated abroad. Where each country's accounts come from is in the
 
 ## How a parent is chosen and matched
 
-1. Candidates, in order: the smallest and largest group parents in the accounts note, the direct and
+1. Candidates, in order: the smallest and largest group parents in the accounts note, the ultimate
+   parent the accounts name (`ultimate_parent`, when read from them), the direct and
    ultimate parents on the LEI record, then corporate controllers on the PSC register. UK ones are
    left out. The first whose accounts are found is shown, with the record that named it.
 2. A match needs the legal name **and** the country. A legal form may be left off one side ("Sodexo"
@@ -82,6 +83,18 @@ by eye beyond the code's quote check.
 
 **Not checked:** any SEC filing, live (no contact address). The 10-K and 20-F section cutting is
 tested only on invented text. An ESEF report in English.
+
+## Naming the ultimate parent (31 December 2026)
+
+The rules in `sources/parent_statement.py` were written from stock wordings and tested mostly on
+invented sentences. **They have not been measured on overseas-owned subsidiaries**: Companies
+House's public document downloads redirected to a gov.uk page for all 20 filings tried (a fault,
+or refusing scripts), and no accounts of such companies were cached. The one real check: ten cached
+OCR readings of Warburtons' accounts each gave "Warburtons 1876 Limited", a UK parent.
+
+To measure it: `uv run python scripts/ultimate_parent_fetch.py bench-data/parents NUMBER,...`
+downloads the latest accounts of the companies to try (21 are listed in the research findings,
+section 7).
 
 ## Not built
 

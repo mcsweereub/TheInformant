@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
 from .sectors import NOT_APPLICABLE, Sector, sector_of
 
-SCHEMA_VERSION = "0.27.0"
+SCHEMA_VERSION = "0.28.0"
 
 SourceName = Literal[
     "companies_house",
@@ -363,6 +363,9 @@ class Financials(Sourced):
     # (passages about group accounts, document URL) from the latest accounts when they are
     # iXBRL; the pipeline reads the group parents from them. Not part of the output.
     _group_note: tuple[str, str | None] | None = PrivateAttr(default=None)
+    # (sentences naming an ultimate parent, document URL) from the latest accounts, for
+    # sources/ultimate_parent.py; None when their text wasn't read. Not part of the output.
+    _parent_statements: tuple[list[dict], str | None] | None = PrivateAttr(default=None)
     # The accounts filings whose text needs reading (scans, and ESEF ZIPs), newest first,
     # for the scanned-accounts and reasons readers. Not part of the output.
     _scanned: list[ScannedFiling] = PrivateAttr(default_factory=list)
@@ -751,6 +754,17 @@ class LeiEntity(BaseModel):
     registration_authority: str | None = None
 
 
+class UltimateParent(Sourced):
+    """The company at the top of the group, and where that was read."""
+
+    status: Literal["identified", "not_identified"] | None = None  # None: not looked for
+    name: str | None = None
+    country: str | None = None  # two-letter code; None: not stated
+    found_in: Literal["accounts", "psc", "gleif"] | None = None
+    evidence: str | None = None  # the accounts' sentence, or what the register shows
+    notes: list[str] = Field(default_factory=list)
+
+
 class ParentRef(BaseModel):
     """An overseas parent, and which record named it."""
 
@@ -1065,6 +1079,7 @@ class CompanyProfile(BaseModel):
     customers: list[Customer] = Field(default_factory=list)
     hiring: Hiring = Field(default_factory=Hiring)
     lei: LegalEntity = Field(default_factory=LegalEntity)
+    ultimate_parent: UltimateParent = Field(default_factory=UltimateParent)
     overseas_parent: OverseasParentAccounts = Field(default_factory=OverseasParentAccounts)
     public_contracts: PublicContracts = Field(default_factory=PublicContracts)
     political_donations: PoliticalDonations = Field(default_factory=PoliticalDonations)

@@ -65,6 +65,9 @@ def parent_candidates(profile: CompanyProfile) -> tuple[list[ParentRef], list[st
         if parent is not None:
             found.append((parent.name, country_code(parent.registered_office), relation,
                           None, None, None))
+    stated = profile.ultimate_parent
+    if stated.found_in == "accounts":
+        found.append((stated.name, stated.country, "ultimate parent in the accounts", None, None, None))
     for parent, relation in ((lei.direct_parent, "direct parent on the LEI record"),
                              (lei.ultimate_parent, "ultimate parent on the LEI record")):
         if parent is not None:
