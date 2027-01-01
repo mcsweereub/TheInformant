@@ -47,10 +47,9 @@ NET_MOVEMENT = re.compile(
 _INVESTMENT_MOVE = re.compile(
     r"(invest|realised).*(gain|loss)|(gain|loss).*(invest|realised)"
     r"|(revaluation|(market|fair)\s*value).*invest|invest.*(revaluation|(market|fair)\s*value)", re.I)
-# "Net income before transfers" or "before tax" is shown as it is. Any other "before ..." may be
-# before investment gains (see _check_before).
-_BEFORE_TRANSFERS_OR_TAX = re.compile(
-    r"before\s*(transfers|tax)(?!.*(gain|loss|invest|recogni|revalu))", re.I)
+# "Net income before tax" is shown as it is. Any other "before ..." may be before investment gains
+# (see _check_before): "before transfers" too, as pre-2015 statements put the gains after transfers.
+_BEFORE_TAX = re.compile(r"before\s*tax(?!.*(gain|loss|invest|recogni|revalu|transfer))", re.I)
 
 
 def _is_figure(text: str) -> bool:
@@ -242,13 +241,13 @@ def _check_movement(rows: list[Row]) -> None:
 
 def _check_before(rows: list[Row]) -> None:
     """Drop a "net income before ..." figure that leaves out an investment gain or loss: the SORP
-    puts those above net income. A net income line with no "before" is preferred anyway
+    (FRS 102) puts those above net income. A net income line with no "before" is preferred anyway
     (scan_table.py). Failing that, a movement line further down that passed _check_movement is
     used, for both years, so the whole "before" line goes."""
     for row in rows:
         name = clean_label(row.label)
         if not (_NET.search(name) and re.search("before", name, re.I)) \
-                or _BEFORE_TRANSFERS_OR_TAX.search(name):
+                or _BEFORE_TAX.search(name):
             continue
         left_out = [col for col in row.values if _gains_below(rows, row, col)]
         if left_out and any(r.y > row.y and r.values and NET_MOVEMENT.search(clean_label(r.label))
