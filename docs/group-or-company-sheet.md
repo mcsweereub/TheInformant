@@ -104,7 +104,8 @@ account was read as the profit and loss page.
 
 ## Faults seen that this job didn't fix
 
-All were there before. The first three are wrong figures shown as checked.
+All were there before. The first three are wrong figures shown as checked. The first four were fixed in
+job #454 (see [wrong-scale.md](wrong-scale.md)).
 
 - 12348752, January 2025 accounts: whole pounds read as millions (net assets of 1.9 trillion for 2024).
 - 13453712, 2025 accounts: the scan lost its decimal points, so 56.7m shows as 567m.

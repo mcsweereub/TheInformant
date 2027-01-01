@@ -229,6 +229,16 @@ def restatement_note(heading_line: str, text: str) -> bool:
         re.search(r"as (previously )?(reported|stated)", text, re.I) and re.search(r"adjustment", text, re.I))
 
 
+# "16. Investments in joint ventures": a numbered note, though its text and tables name the statements
+# (measured: BP, whose joint venture's figures were taken for the group's).
+_NOTE_TITLE = re.compile(r"\d{1,2} ?\. ?[A-Z][a-z]{2,}( +[a-z]+)+")
+
+
+def numbered_note(text: str) -> bool:
+    top = [line.strip(" .,:;'‘’\"*|") for line in text.splitlines() if line.strip()][:5]
+    return any(_NOTE_TITLE.match(line) and not any(p.search(line) for p in TOPICS.values()) for line in top)
+
+
 # "Consolidated and company balance sheets  <name of company> annual report 2026": the running
 # header shares the line, so it is long, but nothing before the statement's name makes it prose.
 _QUALIFIERS = re.compile(r"((consolidated|group|company|parent|and|&)\s+)+", re.I)
@@ -343,7 +353,7 @@ def choose(texts: list[str], sector: str | None = None,
             if not fits and sector and topic == "bs" and re.search("total liabilities", t, re.I):
                 fits = 1
             judged = group_pages and side is None and topic != "sofa"
-            scored.append((whose > 0, not restatement_note(h, t), fits, away <= NEAR,
+            scored.append((whose > 0, not (restatement_note(h, t) or numbered_note(t)), fits, away <= NEAR,
                            whose == 2 if judged else bool(_GROUP.search(h)), figures[i], i, ref))
         scored.sort(key=lambda s: s[:7], reverse=True)
         if topic == "sofa" and group_accounts:

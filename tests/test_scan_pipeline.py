@@ -160,7 +160,7 @@ def test_backfill_survives_a_bad_filing_and_reuses_its_cache(monkeypatch, tmp_pa
     from informant.cache import AccountsCache
 
     def reading(value):
-        return {"value": value, "raw": str(value), "checks": ["x"], "failed": [], "page": 2}
+        return {"value": value, "raw": str(value), "checks": ["x"], "failed": [], "page": 2, "unit_stated": True}
 
     class Pdf:
         def __init__(self, data):
