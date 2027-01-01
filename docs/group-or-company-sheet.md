@@ -93,6 +93,40 @@ before they were fixed, so expect some in companies not tried yet. Ten more are 
 companies (00876412, 06861426). All three match the page. The distance is because a note or a detailed
 account was read as the profit and loss page.
 
+## Unfitted test (job #459, 31 December 2026, scan version 14)
+
+Group companies no rule or person had looked at: drawn with `draw_groups.py` seed 459, leaving out anything
+in the first 150 of the seed 398 draw, and keeping those whose two newest accounts are both PDF scans. The
+code was frozen first (commit 57adfc8, run from a copy with `run.py --code`). Every net assets and cash figure
+shown was compared with the balance sheet page by eye.
+
+| | Right | Wrong, marked unverified | Wrong, marked as checked |
+|---|---|---|---|
+| Net assets | 26 | 0 | 0 |
+| Cash | 25 | 0 | 0 |
+
+**Error rate: 0 of 51 figures, in 0 of 9 companies (18 filings).** The group's sheet was used in all 18. One
+printed figure wasn't shown: NI066157's cash for 2025, where only the current year has two number columns.
+
+**This is under half the 20 companies planned, so it says little.** Companies House stopped serving documents
+after these 9 (every download was redirected to a gov.uk page). Figures from one company aren't independent,
+and 0 companies in 9 is still consistent with up to about 1 company in 4 having a wrong figure (95%). No rule
+was changed, so the next companies from the same draw are just as unbiased and can be added to this table.
+
+Companies: 09581720, 00404790, 08182786, 04594353, NI066157, 15735478, 00420452, 13578855, 11134019.
+
+To add more, from a copy of the code at that commit in `bench-data/before/` (the draw of 250 starts with the
+same companies as any shorter draw, while the snapshot is the same, `2026-12-30`):
+
+```
+python scripts/side_by_side/draw_groups.py SAMPLE bench-data 250 459
+python scripts/side_by_side/fresh.py SAMPLE bench-data 30 bench-data/groups/candidates.json
+python scripts/side_by_side/run.py bench-data/fresh.json bench-data bench-data/unseen.json --code bench-data/before
+```
+
+`fresh.py` records a company whose download failed as skipped. Remove those entries from
+`bench-data/fresh.json` before running it again.
+
 ## The two limits, on real pages
 
 - **NEAR = 6 stays.** In 118 of 119 filings the sheet was 1 to 5 pages from the nearest income or cash flow statement. The other
