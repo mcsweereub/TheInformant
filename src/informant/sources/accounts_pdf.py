@@ -39,6 +39,7 @@ from .donations import political_statement
 from .esef import MAX_ZIP_BYTES, ZIP, EsefError, is_xhtml, page_texts, report_xhtml
 from .group_note import PATTERN as GROUP_NOTE
 from .httpsafe import get_capped, safe_client
+from .parent_statement import find_statements
 from .website.extract import core_name, site_host
 
 PDF = "application/pdf"
@@ -81,6 +82,12 @@ class AccountsDocument:
     pages: list[PdfPage]
     notes: list[str] = field(default_factory=list)
     political_statement: str | None = None  # what it says about political donations
+    # Sentences naming an ultimate parent; None when no text was read.
+    parent_statements: list[dict] | None = None
+
+
+def _parent_statements(texts: list[str]) -> list[dict]:
+    return [s.as_dict() for s in find_statements("\n".join(texts))]
 
 
 # --- the latest accounts filing ------------------------------------------------------
@@ -780,7 +787,8 @@ def get_accounts_document(client: CompaniesHouseClient, number: str, company_nam
         else:
             return AccountsDocument("annual_report", url, made_up, item.get("date"), len(texts),
                                     select_pages(texts), notes,
-                                    political_statement("\n".join(texts)))
+                                    political_statement("\n".join(texts)),
+                                    _parent_statements(texts))
 
     if crawler is not None and made_up is not None:
         if progress:
@@ -803,7 +811,8 @@ def get_accounts_document(client: CompaniesHouseClient, number: str, company_nam
             url, texts = found
             return AccountsDocument("annual_report", url, made_up, item.get("date"), len(texts),
                                     select_pages(texts), notes,
-                                    political_statement(" ".join(texts)))
+                                    political_statement(" ".join(texts)),
+                                    _parent_statements(texts))
         notes.append("the company's own annual report PDF wasn't found")
 
     if ZIP in formats and PDF not in formats:  # no scan to fall back on
@@ -823,8 +832,11 @@ def get_accounts_document(client: CompaniesHouseClient, number: str, company_nam
     if has_text_layer(texts):  # a filed PDF that does have text after all
         return AccountsDocument("annual_report", filing_document_url(number, item) or meta, made_up,
                                 item.get("date"), len(texts), select_pages(texts), notes,
-                                political_statement(" ".join(texts)))
+                                political_statement(" ".join(texts)),
+                                _parent_statements(texts))
     quick, chosen = ocr_document(data, cache=cache, cache_key=meta, progress=progress)
     return AccountsDocument("ocr", filing_document_url(number, item) or meta, made_up,
                             item.get("date"), len(quick), chosen, notes,
-                            political_statement(" ".join(quick)))
+                            political_statement(" ".join(quick)),
+                            # The pages read in full detail misread fewer names.
+                            _parent_statements([p.text for p in chosen]) or _parent_statements(quick))

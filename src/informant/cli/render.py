@@ -257,6 +257,24 @@ def _group_money(value: float | None) -> str:
     return f"{value:,.0f}"
 
 
+_FOUND_IN = {"accounts": "the latest accounts", "psc": "the PSC register", "gleif": "the LEI record"}
+
+
+def _print_ultimate_parent(profile: CompanyProfile) -> None:
+    found = profile.ultimate_parent
+    if found.status is None:
+        return
+    say = lambda text: out.print(text, highlight=False, markup=False)  # noqa: E731
+    if found.status == "not_identified":
+        say("Ultimate parent: parent not identified")
+    else:
+        country = country_name(found.country) if found.country else "country not stated"
+        say(f"Ultimate parent: {found.name}, {country} (from {_FOUND_IN[found.found_in]})")
+        say(f"  {found.evidence}")
+    for note in found.notes:
+        say(f"  {note}")
+
+
 def _print_overseas_parent(profile: CompanyProfile) -> None:
     section = profile.overseas_parent
     parent = section.parent
@@ -310,6 +328,7 @@ def _print_overseas_reasons(section, say) -> None:
 
 
 def _print_public_records(profile: CompanyProfile) -> None:
+    _print_ultimate_parent(profile)
     _print_overseas_parent(profile)
     lei = profile.lei
     if lei.lei:

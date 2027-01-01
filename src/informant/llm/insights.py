@@ -170,6 +170,8 @@ def build_brief(p: CompanyProfile) -> str:
             _line("Officers (current)", sum(1 for o in p.people.officers if not o.resigned_on) or None),
             _line("Companies sharing officers", [f"{c.name} ({c.status or '?'}, {len(c.shared_officers)} shared)"
                                                  for c in p.related_companies.companies]),
+            _line("Ultimate parent", f"{p.ultimate_parent.name} ({p.ultimate_parent.country or 'country not stated'}, "
+                  f"from {p.ultimate_parent.found_in})" if p.ultimate_parent.name else None),
             _line("LEI parent", p.lei.ultimate_parent.name if p.lei.ultimate_parent else None),
             _line("LEI subsidiaries", p.lei.subsidiaries_total or None),
             _line("Funding rounds", [f"{r.year} {r.round} {r.amount or ''}".strip() for r in p.funding.rounds]),

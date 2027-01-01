@@ -36,6 +36,7 @@ from .public_records import (
     research_overseas_reasons,
     research_property,
     research_site_feeds,
+    research_ultimate_parent,
 )
 from .questions import AskFn, Option, Question, merge_answers, put, record
 from .schema import (
@@ -434,6 +435,8 @@ def research_company(
         emit(progress, "parent_reasons", "skipped", "PDF accounts reading disabled")
 
     # After the accounts, whose notes name the parent.
+    research_ultimate_parent(profile, cache=api_cache, ask_gleif="gleif" not in skipped,
+                             progress=progress)
     if "overseas" not in skipped:
         research_overseas_parent(profile, cache=api_cache, progress=progress)
     else:
@@ -679,6 +682,8 @@ def research_pdf_accounts(profile: CompanyProfile, *, use_llm: bool = True, use_
         fin.notes.append(f"PDF accounts could not be read: {e}")
         emit(progress, "accounts_pdf", "failed", str(e))
         return False
+    if doc is not None and doc.parent_statements is not None and fin._parent_statements is None:
+        fin._parent_statements = (doc.parent_statements, doc.url)
     if doc is None or not doc.pages:
         fin.notes.extend(doc.notes if doc else [])
         emit(progress, "accounts_pdf", "failed", doc.notes[-1] if doc and doc.notes else "Nothing to read")
